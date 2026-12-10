@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "flatee"
+version = "0.1.0"
+description = "Turn 3D surfaces into flat 3- and 4-sided garment pattern pieces, with a JSON format and a web viewer."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Ehsan Asgharzadeh" }]
+keywords = ["garment", "pattern", "flattening", "mesh", "lscm", "3d", "fashion", "cad"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = ["numpy>=1.24", "scipy>=1.10", "trimesh>=4.0", "networkx>=3.0", "fast-simplification>=0.1.7"]
+
+[project.optional-dependencies]
+step = ["cascadio>=0.0.13"]
+dev = ["pytest>=7", "ruff>=0.4", "cairosvg>=2.7", "build>=1.0"]
+
+[project.urls]
+Homepage = "https://github.com/eulercodes/Flatee"
+Viewer = "https://eulercodes.github.io/Flatee/"
+Issues = "https://github.com/eulercodes/Flatee/issues"
+
+[project.scripts]
+flatee = "flatee.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["flatee*"]
+
+[tool.ruff]
+line-length = 120
+[tool.ruff.lint]
+select = ["E", "F"]
+ignore = ["E501", "E701", "E702", "E731", "E741"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

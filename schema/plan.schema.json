@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/eulercodes/Flatee/schema/plan.schema.json",
+  "title": "Flatee agent plan",
+  "type": "object",
+  "properties": {
+    "params": { "type": "object", "description": "Optional overrides of algorithm parameters, e.g. {\"min_size_mm\": 40}." },
+    "ops": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "object", "required": ["op", "panels"], "properties": { "op": { "const": "merge" }, "panels": { "type": "array", "items": { "type": "integer" }, "minItems": 2 } } },
+          { "type": "object", "required": ["op", "panel"], "properties": { "op": { "const": "split" }, "panel": { "type": "integer" }, "axis": { "description": "major | mid | minor | x | y | z | [x,y,z]. The cut plane is perpendicular to this axis.", "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }] }, "at": { "type": "number", "minimum": 0.05, "maximum": 0.95, "description": "Where along the panel's extent on that axis (0..1)." } } }
+        ]
+      }
+    }
+  }
+}

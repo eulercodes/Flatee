@@ -1,0 +1,466 @@
+"""Panel segmentation, LSCM flattening, 3/4-side enforcement and minimum-size merging."""
+import heapq
+
+import numpy as np
+from scipy import sparse
+from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import lsqr, spsolve
+
+
+# ---------- mesh helpers ----------
+def face_adjacency(F):
+    he = np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    fid = np.tile(np.arange(len(F)), 3)
+    key = np.sort(he, axis=1)
+    o = np.lexsort((key[:, 1], key[:, 0]))
+    key, fs = key[o], fid[o]
+    same = (key[1:] == key[:-1]).all(1)
+    return np.stack([fs[:-1][same], fs[1:][same]], 1), key[:-1][same]
+
+
+def relabel(labels, pairs):
+    nf = len(labels)
+    ok = labels[pairs[:, 0]] == labels[pairs[:, 1]]
+    g = sparse.coo_matrix((np.ones(ok.sum()), (pairs[ok, 0], pairs[ok, 1])), shape=(nf, nf))
+    _, lab = connected_components(g, directed=False)
+    return lab
+
+
+def grow(F, defect, nverts, budget, V=None):
+    """Seed at the flattest faces and grow breadth-first (compact blobs) while the absorbed
+    |angle defect| stays under budget. Flat zones therefore become one big panel."""
+    pairs, _ = face_adjacency(F)
+    deg = np.maximum(np.bincount(F.ravel(), minlength=nverts), 1)
+    cost = (np.abs(defect)[F] / deg[F]).sum(1)
+    nb = [[] for _ in range(len(F))]
+    for a, b in pairs:
+        nb[a].append(b); nb[b].append(a)
+    lab = -np.ones(len(F), int)
+    L = 0
+    for s in np.argsort(cost, kind="stable"):
+        if lab[s] >= 0:
+            continue
+        lab[s] = L
+        acc = cost[s]
+        heap = [(1, cost[n], n) for n in nb[s] if lab[n] < 0]
+        heapq.heapify(heap)
+        while heap:
+            hop, c, f = heapq.heappop(heap)
+            if lab[f] >= 0:
+                continue
+            if acc + c > budget:
+                break
+            lab[f] = L
+            acc += c
+            for n in nb[f]:
+                if lab[n] < 0:
+                    heapq.heappush(heap, (hop + 1, cost[n], n))
+        L += 1
+    return smooth_labels(F, relabel(lab, pairs), pairs, V)
+
+
+def smooth_labels(F, labels, pairs, V=None, iters=40, alpha=0.7):
+    """Curve-shortening on panel borders: diffuse each panel's indicator over the dual graph
+    (weighted by shared edge length) and re-assign every face to the strongest panel."""
+    lab = relabel(labels, pairs)
+    nl = lab.max() + 1
+    if nl < 2 or nl > 400:
+        return lab
+    nf = len(F)
+    if V is not None:
+        _, e = face_adjacency(F)
+        w = np.linalg.norm(V[e[:, 0]] - V[e[:, 1]], axis=1)
+    else:
+        w = np.ones(len(pairs))
+    A = sparse.coo_matrix((np.r_[w, w], (np.r_[pairs[:, 0], pairs[:, 1]], np.r_[pairs[:, 1], pairs[:, 0]])), shape=(nf, nf)).tocsr()
+    D = sparse.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1e-12))
+    Y = np.zeros((nf, nl))
+    Y[np.arange(nf), lab] = 1
+    for _ in range(iters):
+        Y = (1 - alpha) * Y + alpha * (D @ A @ Y)
+    return relabel(np.argmax(Y, axis=1), pairs)
+
+
+def submesh(V, F, fids):
+    used, inv = np.unique(F[fids], return_inverse=True)
+    return used, inv.reshape(-1, 3), V[used]
+
+
+def boundary_loops(lf):
+    he = np.vstack([lf[:, [0, 1]], lf[:, [1, 2]], lf[:, [2, 0]]])
+    key = np.sort(he, axis=1)
+    u, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    inv = inv.ravel()
+    bh = he[cnt[inv] == 1]
+    nxt, ok = {}, not (cnt > 2).any()
+    for a, b in bh:
+        if a in nxt:
+            ok = False
+        nxt[int(a)] = int(b)
+    loops, seen = [], set()
+    for a in list(nxt):
+        if a in seen:
+            continue
+        loop, cur = [a], nxt.get(a)
+        seen.add(a)
+        while cur is not None and cur != a and cur not in seen:
+            loop.append(cur); seen.add(cur); cur = nxt.get(cur)
+        loops.append(loop)
+    return loops, ok, len(u)
+
+
+# ---------- flattening ----------
+def local_frames(lv, lf):
+    P = lv[lf]
+    e1 = P[:, 1] - P[:, 0]
+    l1 = np.linalg.norm(e1, axis=1)
+    e1n = e1 / np.maximum(l1, 1e-12)[:, None]
+    nrm = np.cross(e1, P[:, 2] - P[:, 0])
+    nrm /= np.maximum(np.linalg.norm(nrm, axis=1), 1e-12)[:, None]
+    e2 = np.cross(nrm, e1n)
+    d = P[:, 2] - P[:, 0]
+    X = np.stack([np.zeros(len(lf)), l1, (d * e1n).sum(1)], 1)
+    Y = np.stack([np.zeros(len(lf)), np.zeros(len(lf)), (d * e2).sum(1)], 1)
+    return X, Y
+
+
+def lscm(lv, lf, loop):
+    """Least-squares conformal map of a disc patch, rescaled to the patch's 3D area."""
+    n, m = len(lv), len(lf)
+    X, Y = local_frames(lv, lf)
+    dT = np.maximum(X[:, 1] * Y[:, 2], 1e-6 * max(np.median(X[:, 1] * np.abs(Y[:, 2])), 1e-9))
+    sq = np.sqrt(dT)
+    r = np.arange(m)
+    ri, ci, vi = [], [], []
+    for j in range(3):
+        a = (X[:, (j + 2) % 3] - X[:, (j + 1) % 3]) / sq
+        b = (Y[:, (j + 2) % 3] - Y[:, (j + 1) % 3]) / sq
+        v = lf[:, j]
+        ri += [r, r, r + m, r + m]; ci += [v, v + n, v, v + n]; vi += [a, -b, b, a]
+    M = sparse.coo_matrix((np.concatenate(vi), (np.concatenate(ri), np.concatenate(ci))), shape=(2 * m, 2 * n)).tocsr()
+    lp = np.array(loop)
+    i = lp[0]
+    j = lp[np.argmax(np.linalg.norm(lv[lp] - lv[i], axis=1))]
+    i = lp[np.argmax(np.linalg.norm(lv[lp] - lv[j], axis=1))]
+    dist = np.linalg.norm(lv[i] - lv[j])
+    pin = np.array([i, j, n + i, n + j])
+    pv = np.array([0.0, dist, 0.0, 0.0])
+    free = np.setdiff1d(np.arange(2 * n), pin)
+    Mf = M[:, free]
+    rhs = -M[:, pin] @ pv
+    try:
+        x = spsolve((Mf.T @ Mf + 1e-12 * sparse.eye(len(free))).tocsc(), Mf.T @ rhs)
+        if not np.isfinite(x).all():
+            raise ValueError
+    except Exception:
+        x = lsqr(Mf, rhs, atol=1e-10, btol=1e-10, iter_lim=5000)[0]
+    z = np.zeros(2 * n)
+    z[pin] = pv
+    z[free] = x
+    uv = np.stack([z[:n], z[n:]], 1)
+    U = uv[lf]
+    a2 = 0.5 * ((U[:, 1, 0] - U[:, 0, 0]) * (U[:, 2, 1] - U[:, 0, 1]) - (U[:, 2, 0] - U[:, 0, 0]) * (U[:, 1, 1] - U[:, 0, 1]))
+    a3 = 0.5 * X[:, 1] * np.abs(Y[:, 2])
+    if abs(a2.sum()) > 1e-12:
+        uv = uv * np.sqrt(a3.sum() / abs(a2.sum()))
+    return uv
+
+
+def stretch(lv, lf, uv):
+    """Per-triangle stretch: max(sigma1, 1/sigma2) of the 3D->2D Jacobian (1.0 = isometric)."""
+    X, Y = local_frames(lv, lf)
+    U = uv[lf]
+    Ds = np.stack([U[:, 1] - U[:, 0], U[:, 2] - U[:, 0]], 2)
+    Dx = np.stack([np.stack([X[:, 1] - X[:, 0], Y[:, 1] - Y[:, 0]], 1),
+                   np.stack([X[:, 2] - X[:, 0], Y[:, 2] - Y[:, 0]], 1)], 2)
+    Dx = Dx + 1e-12 * np.eye(2)
+    s = np.linalg.svd(Ds @ np.linalg.inv(Dx), compute_uv=False)
+    return np.maximum(s[:, 0], 1 / np.maximum(s[:, 1], 1e-9))
+
+
+def find_corners(uv, loop, corner_deg, samples=96):
+    """Return (corner indices into loop, synthetic flag). Smooth outlines get synthetic corners.
+
+    The outline is resampled and lightly smoothed first so mesh jaggedness is not mistaken for corners.
+    """
+    P = uv[loop]
+    seg = np.linalg.norm(np.roll(P, -1, 0) - P, axis=1)
+    per = max(seg.sum(), 1e-9)
+    s = np.concatenate([[0], np.cumsum(seg)[:-1]])
+    sc = np.append(s, per)
+    Pc = np.vstack([P, P[:1]])
+    t = np.linspace(0, per, samples, endpoint=False)
+
+    def at(tt, pts=None):
+        tt = tt % per
+        return np.stack([np.interp(tt, sc, Pc[:, 0]), np.interp(tt, sc, Pc[:, 1])], 1)
+    R = at(t)
+    ker = np.array([1, 2, 3, 2, 1], float)
+    ker /= ker.sum()
+    R = sum(k * np.roll(R, i - 2, 0) for i, k in enumerate(ker))
+    step = per / samples
+    h = max(2, int(round(0.07 * samples)))
+    v1 = R - np.roll(R, h, 0)
+    v2 = np.roll(R, -h, 0) - R
+    ang = np.degrees(np.abs(np.arctan2(v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0], (v1 * v2).sum(1))))
+    chosen = []
+    for i in np.argsort(-ang):
+        if ang[i] < corner_deg:
+            break
+        if all(min(abs(i - j), samples - abs(i - j)) * step > 0.1 * per for j in chosen):
+            chosen.append(int(i))
+    idx = []
+    for i in chosen:
+        d = np.abs(s - t[i])
+        d = np.minimum(d, per - d)
+        idx.append(int(np.argmin(d)))
+    chosen = sorted(set(idx))
+    synth = len(chosen) < 3
+    if synth:
+        if not chosen:
+            chosen = [int(np.argmax(np.linalg.norm(P - P[0], axis=1)))]
+        while len(chosen) < 4:
+            d = np.min(np.linalg.norm(P[:, None] - P[chosen][None], axis=2), axis=1)
+            chosen.append(int(np.argmax(d)))
+        chosen.sort()
+    return chosen, synth
+
+
+def analyze_panel(V, F, fids, p, want_uv=True):
+    used, lf, lv = submesh(V, F, fids)
+    loops, manifold, ne = boundary_loops(lf)
+    chi = len(used) - ne + len(lf)
+    disc = manifold and len(loops) == 1 and chi == 1
+    area = float(0.5 * np.linalg.norm(np.cross(lv[lf[:, 1]] - lv[lf[:, 0]], lv[lf[:, 2]] - lv[lf[:, 0]]), axis=1).sum())
+    info = dict(fids=fids, used=used, lf=lf, lv=lv, disc=bool(disc), area=area, uv=None, loop=None,
+                corners=[], synthetic=False, k=0, st_p95=0.0, st_max=0.0, width=0.0)
+    if not disc:
+        c = lv - lv.mean(0)
+        sv = np.linalg.svd(c, compute_uv=True)
+        ext = np.ptp(c @ sv[2].T, axis=0)
+        info["width"] = float(np.sort(ext)[-2]) if len(ext) > 1 else 0.0
+        return info
+    loop = loops[0]
+    uv = lscm(lv, lf, loop)
+    st = stretch(lv, lf, uv)
+    c = uv - uv.mean(0)
+    ax = np.linalg.svd(c, full_matrices=False)[2]
+    ext = np.ptp(c @ ax.T, axis=0)
+    corners, synth = find_corners(uv, loop, p.corner_deg)
+    info.update(uv=uv, loop=loop, corners=corners, synthetic=synth, k=len(corners),
+                st_p95=float(np.percentile(st, 95)), st_max=float(st.max()), width=float(ext.min()))
+    return info
+
+
+def bad(info, p):
+    return (not info["disc"]) or info["st_p95"] > p.max_stretch or info["k"] > max(p.allowed_sides)
+
+
+def cost(info, p):
+    if not info["disc"]:
+        return 10.0
+    return max(0, info["k"] - max(p.allowed_sides)) + max(0.0, info["st_p95"] - p.max_stretch)
+
+
+# ---------- splitting ----------
+def split_field(fids, field, at):
+    lo, hi = field.min(), field.max()
+    if hi - lo < 1e-9:
+        return None
+    t = lo + at * (hi - lo)
+    a, b = fids[field <= t], fids[field > t]
+    return (a, b) if len(a) and len(b) else None
+
+
+def face_centroids(V, F, fids):
+    return V[F[fids]].mean(1)
+
+
+def pca_axes(pts):
+    return np.linalg.svd(pts - pts.mean(0), full_matrices=False)[2]
+
+
+def split_candidates(V, F, info, p):
+    fids = info["fids"]
+    cands = []
+    if info["disc"]:
+        uvf = info["uv"][info["lf"]].mean(1)
+        ax = pca_axes(uvf)
+        for a in ax[:2]:
+            for at in (0.35, 0.5, 0.65):
+                r = split_field(fids, uvf @ a, at)
+                if r:
+                    cands.append(r)
+    else:
+        cen = face_centroids(V, F, fids)
+        ax = pca_axes(cen)
+        for a in (ax[1], ax[2], ax[0]):
+            r = split_field(fids, cen @ a, 0.5)
+            if r:
+                cands.append(r)
+    return cands
+
+
+def _diag(V, F, fids):
+    pts = V[F[fids]].reshape(-1, 3)
+    return float(np.linalg.norm(np.ptp(pts, axis=0)))
+
+
+def split_panel(V, F, info, p, pairs):
+    """Pick the cheapest split; each part must stay at least ~half the minimum size."""
+    best, best_c = None, None
+    for a, b in split_candidates(V, F, info, p):
+        if min(_diag(V, F, a), _diag(V, F, b)) < 0.5 * p.min_size_mm and info["disc"]:
+            continue
+        c = cost(analyze_panel(V, F, a, p), p) + cost(analyze_panel(V, F, b, p), p)
+        if best_c is None or c < best_c:
+            best, best_c = (a, b), c
+    return best
+
+
+def refine(V, F, labels, p):
+    pairs, edges = face_adjacency(F)
+    labels = merge_small(V, F, fill_holes(V, F, relabel(labels, pairs)), p)
+    for _ in range(p.max_iter):
+        changed, nxt = False, labels.max() + 1
+        for lab in np.unique(labels):
+            fids = np.where(labels == lab)[0]
+            info = analyze_panel(V, F, fids, p)
+            if not bad(info, p):
+                continue
+            r = split_panel(V, F, info, p, pairs)
+            if r:
+                labels[r[1]] = nxt
+                nxt += 1
+                changed = True
+        labels = relabel(labels, pairs)
+        if not changed:
+            break
+    return merge_small(V, F, labels, p)
+
+
+def neighbours(V, F, labels, pairs, edges):
+    d = labels[pairs[:, 0]] != labels[pairs[:, 1]]
+    out = {}
+    for (a, b), e in zip(pairs[d], edges[d]):
+        la, lb = int(labels[a]), int(labels[b])
+        ln = float(np.linalg.norm(V[e[0]] - V[e[1]]))
+        out.setdefault(la, {}).setdefault(lb, 0.0)
+        out[la][lb] += ln
+        out.setdefault(lb, {}).setdefault(la, 0.0)
+        out[lb][la] += ln
+    return out
+
+
+def fill_holes(V, F, labels):
+    """A panel fully enclosed by one other (and smaller than it) is a hole: absorb it."""
+    pairs, edges = face_adjacency(F)
+    for _ in range(8):
+        labels = relabel(labels, pairs)
+        nb = neighbours(V, F, labels, pairs, edges)
+        cnt = np.bincount(labels)
+        moved = False
+        for l, n in nb.items():
+            if len(n) == 1:
+                o = next(iter(n))
+                if cnt[l] < cnt[o] and (labels == l).any():
+                    labels[labels == l] = o
+                    moved = True
+        if not moved:
+            break
+    return relabel(labels, pairs)
+
+
+def merge_small(V, F, labels, p):
+    """Panels narrower than min_size_mm join the neighbour they share the longest border with."""
+    pairs, edges = face_adjacency(F)
+    for _ in range(p.max_iter * 3):
+        labels = relabel(labels, pairs)
+        nb = neighbours(V, F, labels, pairs, edges)
+        infos = {int(l): analyze_panel(V, F, np.where(labels == l)[0], p) for l in np.unique(labels)}
+        small = sorted([l for l, i in infos.items() if i["width"] < p.min_size_mm], key=lambda l: infos[l]["area"])
+        touched, done = set(), False
+        for l in small:
+            if l in touched:
+                continue
+            hit = False
+            for tier in (0, 1):
+                for o, _ln in sorted(nb.get(l, {}).items(), key=lambda kv: -kv[1]):
+                    if o in touched:
+                        continue
+                    i = analyze_panel(V, F, np.where((labels == l) | (labels == o))[0], p)
+                    lim = p.max_stretch * (1.0 if tier == 0 else 1.6)
+                    if i["disc"] and i["st_p95"] <= lim and (tier == 1 or i["k"] <= max(p.allowed_sides)):
+                        labels[labels == l] = o
+                        touched |= {l, o}
+                        hit = done = True
+                        break
+                if hit:
+                    break
+        if not done:
+            break
+    return relabel(labels, pairs)
+
+
+def apply_ops(V, F, labels, ops, p):
+    """Apply agent-decided edits (merge / split) to a face-label array."""
+    pairs, _ = face_adjacency(F)
+    labels = labels.copy()
+    log = []
+    for op in ops:
+        kind = op.get("op")
+        if kind == "merge":
+            ids = [int(x) for x in op["panels"]]
+            for x in ids[1:]:
+                labels[labels == x] = ids[0]
+            log.append(f"merged {ids}")
+        elif kind == "split":
+            lab = int(op["panel"])
+            fids = np.where(labels == lab)[0]
+            if not len(fids):
+                log.append(f"skip split: panel {lab} not found"); continue
+            at = float(op.get("at", 0.5))
+            ax = op.get("axis", "major")
+            cen = face_centroids(V, F, fids)
+            if isinstance(ax, str) and ax in ("major", "minor", "mid"):
+                A = pca_axes(cen)
+                vec = {"major": A[0], "mid": A[1], "minor": A[2]}[ax]
+            elif isinstance(ax, str):
+                vec = np.eye(3)["xyz".index(ax)]
+            else:
+                vec = np.asarray(ax, float)
+                vec = vec / max(np.linalg.norm(vec), 1e-12)
+            r = split_field(fids, cen @ vec, at)
+            if not r:
+                log.append(f"skip split: panel {lab} cannot be split there"); continue
+            labels[r[1]] = labels.max() + 1
+            log.append(f"split {lab} along {ax} at {at}")
+        else:
+            log.append(f"skip unknown op {kind!r}")
+        labels = relabel(labels, pairs)
+    return relabel(labels, pairs), log
+
+
+def smooth_borders(V, F, labels, iters=8, lam=0.5, mu=-0.53):
+    """Taubin-smooth the cut lines (shared by both panels, so seams stay exact). Junctions stay fixed."""
+    pairs, edges = face_adjacency(F)
+    d = labels[pairs[:, 0]] != labels[pairs[:, 1]]
+    nbrs = {}
+    for a, b in edges[d]:
+        nbrs.setdefault(int(a), set()).add(int(b))
+        nbrs.setdefault(int(b), set()).add(int(a))
+    if not nbrs:
+        return V
+    he = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+    u, cnt = np.unique(he, axis=0, return_counts=True)
+    onmesh = set(u[cnt == 1].ravel().tolist())
+    mov = [v for v, n in nbrs.items() if len(n) == 2 and v not in onmesh]
+    V = V.copy()
+    for _ in range(iters):
+        for f in (lam, mu):
+            new = V.copy()
+            for v in mov:
+                a, b = tuple(nbrs[v])
+                new[v] = V[v] + f * (0.5 * (V[a] + V[b]) - V[v])
+            V = new
+    return V

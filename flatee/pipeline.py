@@ -1,0 +1,168 @@
+"""End-to-end pipeline: prepare -> segment -> flatten -> pattern dict."""
+import datetime
+import json
+from pathlib import Path
+
+import numpy as np
+
+from . import __version__
+from .curvature import curvature
+from .panels import (analyze_panel, face_adjacency, fill_holes, grow, neighbours,
+                     refine, smooth_borders)
+from .params import Params
+from .prep import decimate, flatten_small_features, load_mesh, surface_only
+
+
+def prepare(path, p: Params, log=print):
+    mesh = load_mesh(path, p.unit_scale)
+    log(f"loaded {len(mesh.faces)} faces")
+    mesh, info = surface_only(mesh, p.small_part_frac)
+    V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, int)
+    log(f"surface only: {len(F)} faces ({info['enclosed_shells_removed']} enclosed shells, "
+        f"{info['tiny_shells_removed']} tiny shells removed)")
+    s, _ = curvature(V, F, p.ref_radius_mm)
+    V, nsm = flatten_small_features(V, F, s, p.min_feature_mm)
+    if nsm:
+        log(f"flattened {nsm} vertices of small high-curvature features")
+    V, F = decimate(V, F, p.target_faces)
+    log(f"decimated to {len(F)} faces / {len(V)} vertices")
+    score, defect = curvature(V, F, p.ref_radius_mm)
+    return dict(V=V, F=F, score=score, defect=defect, prep=info, source=Path(path).name)
+
+
+def auto_segment(st, p: Params):
+    lab = grow(st["F"], st["defect"], len(st["V"]), p.curv_budget, st["V"])
+    labels = refine(st["V"], st["F"], fill_holes(st["V"], st["F"], lab), p)
+    st["V"] = smooth_borders(st["V"], st["F"], labels)
+    return labels
+
+
+def _pack(items, margin):
+    """Shelf-pack rotated panel outlines. items: list of (w, h). Returns offsets and sheet size."""
+    total = sum((w + margin) * (h + margin) for w, h in items)
+    width = max(np.sqrt(total) * 1.35, max(w for w, _ in items) + 2 * margin)
+    order = np.argsort([-h for _, h in items])
+    x = y = margin
+    row_h = 0.0
+    off = {}
+    for i in order:
+        w, h = items[i]
+        if x + w + margin > width and x > margin:
+            x, y, row_h = margin, y + row_h + margin, 0.0
+        off[int(i)] = (x, y)
+        x += w + margin
+        row_h = max(row_h, h)
+    return off, float(width), float(y + row_h + margin)
+
+
+def build_pattern(st, labels, p: Params, name="model"):
+    V, F, score = st["V"], st["F"], st["score"]
+    pairs, edges = face_adjacency(F)
+    ids = [int(l) for l in np.unique(labels)]
+    infos = {l: analyze_panel(V, F, np.where(labels == l)[0], p) for l in ids}
+    rot, sizes = {}, []
+    for l in ids:
+        i = infos[l]
+        if i["uv"] is None:
+            rot[l] = None; sizes.append((i["width"], i["width"])); continue
+        c = i["uv"] - i["uv"].mean(0)
+        ax = np.linalg.svd(c, full_matrices=False)[2]
+        R = ax                                   # rows: major, minor (rotation, det may be -1 -> fix)
+        if np.linalg.det(R) < 0:
+            R = R * np.array([[1], [-1]])
+        q = c @ R.T
+        q[:, 1] *= -1                            # y-down sheets show the outside of the fabric
+        rot[l] = q - q.min(0)
+        sizes.append(tuple(rot[l].max(0)))
+    off, W, H = _pack(sizes, p.sheet_margin_mm)
+    gmap = {}
+    panels = []
+    for n, l in enumerate(ids):
+        i = infos[l]
+        used = i["used"]
+        gmap[l] = (n, used)
+        uv = rot[l] + np.array(off[n]) if rot[l] is not None else np.zeros((len(used), 2))
+        loop = i["loop"] or []
+        panels.append(dict(
+            id=n, sides=int(i["k"]), synthetic_corners=bool(i["synthetic"]), is_disc=bool(i["disc"]),
+            area_mm2=round(i["area"], 2), width_mm=round(i["width"], 2),
+            stretch_p95=round(i["st_p95"], 4), stretch_max=round(i["st_max"], 4),
+            positions3d=np.round(V[used], 3).ravel().tolist(),
+            uv=np.round(uv, 3).ravel().tolist(),
+            faces=i["lf"].ravel().tolist(),
+            curvature=np.round(score[used], 3).tolist(),
+            boundary=[int(x) for x in loop], corners=[int(x) for x in i["corners"]],
+        ))
+    seams = {}
+    d = labels[pairs[:, 0]] != labels[pairs[:, 1]]
+    for (fa, fb), e in zip(pairs[d], edges[d]):
+        la, lb = int(labels[fa]), int(labels[fb])
+        if la > lb:
+            la, lb = lb, la
+        na, ua = gmap[la]
+        nb_, ub = gmap[lb]
+        rec = [int(np.searchsorted(ua, e[0])), int(np.searchsorted(ua, e[1])),
+               int(np.searchsorted(ub, e[0])), int(np.searchsorted(ub, e[1]))]
+        seams.setdefault((na, nb_), []).append(rec)
+    seam_list = [dict(a=a, b=b, edges=v, length_mm=0.0) for (a, b), v in sorted(seams.items())]
+    # real seam lengths
+    for s_ in seam_list:
+        pa = np.array(panels[s_["a"]]["positions3d"]).reshape(-1, 3)
+        s_["length_mm"] = round(float(sum(np.linalg.norm(pa[e[0]] - pa[e[1]]) for e in s_["edges"])), 1)
+    stats = dict(panels=len(panels), faces=int(len(F)),
+                 sides={str(k): int(sum(1 for x in panels if x["sides"] == k)) for k in sorted({x["sides"] for x in panels})},
+                 max_stretch_p95=round(max(x["stretch_p95"] for x in panels), 4),
+                 min_width_mm=round(min(x["width_mm"] for x in panels), 2),
+                 total_area_mm2=round(sum(x["area_mm2"] for x in panels), 1))
+    bb = np.ptp(V, axis=0)
+    return dict(format="flatee.pattern", version=1, units="mm",
+                meta=dict(name=name, source=st.get("source"), generator=f"flatee {__version__}",
+                          created=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                          params=p.to_dict(), stats=stats, bbox_mm=np.round(bb, 1).tolist(), up="z"),
+                sheet=dict(width=round(W, 2), height=round(H, 2)), panels=panels, seams=seam_list)
+
+
+def analysis(st, labels, p: Params):
+    """Compact report for an AI agent: per-panel metrics, neighbours, issues and hotspots."""
+    V, F, score = st["V"], st["F"], st["score"]
+    pairs, edges = face_adjacency(F)
+    nb = neighbours(V, F, labels, pairs, edges)
+    out = []
+    fscore = score[F].mean(1)
+    for l in np.unique(labels):
+        fids = np.where(labels == l)[0]
+        i = analyze_panel(V, F, fids, p)
+        pts = V[F[fids]].reshape(-1, 3)
+        issues = []
+        if not i["disc"]:
+            issues.append("not_a_disc")
+        if i["k"] > max(p.allowed_sides):
+            issues.append("too_many_corners")
+        if i["st_p95"] > p.max_stretch:
+            issues.append("stretch_too_high")
+        if i["width"] < p.min_size_mm:
+            issues.append("too_small")
+        out.append(dict(
+            id=int(l), faces=int(len(fids)), area_mm2=round(i["area"], 1), width_mm=round(i["width"], 1),
+            sides=int(i["k"]), is_disc=bool(i["disc"]), stretch_p95=round(i["st_p95"], 3),
+            mean_curvature=round(float(fscore[fids].mean()), 3),
+            centroid=np.round(pts.mean(0), 1).tolist(), bbox_min=np.round(pts.min(0), 1).tolist(),
+            bbox_max=np.round(pts.max(0), 1).tolist(),
+            neighbours={str(k): round(v, 1) for k, v in sorted(nb.get(int(l), {}).items())}, issues=issues))
+    hi = np.argsort(-score)[:10]
+    return dict(params=p.to_dict(), source=st.get("source"),
+                heatmap=dict(mean=round(float(score.mean()), 3), p90=round(float(np.percentile(score, 90)), 3),
+                             hottest_points_mm=np.round(V[hi], 1).tolist()),
+                panels=out, open_issues=sum(1 for x in out if x["issues"]))
+
+
+def save_state(path, st, labels, p):
+    np.savez_compressed(path, V=st["V"], F=st["F"], score=st["score"], defect=st["defect"], labels=labels,
+                        meta=json.dumps(dict(params=p.to_dict(), source=st.get("source"), prep=st.get("prep"))))
+
+
+def load_state(path):
+    z = np.load(path, allow_pickle=False)
+    meta = json.loads(str(z["meta"]))
+    st = dict(V=z["V"], F=z["F"], score=z["score"], defect=z["defect"], source=meta.get("source"), prep=meta.get("prep"))
+    return st, z["labels"], Params.from_dict(meta["params"])

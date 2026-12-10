@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flatee viewer</title>
+<meta name="description" content="Load a Flatee pattern.json, inspect the flat 2D pieces and drag the slider to stitch them into the 3D shape.">
+<meta property="og:title" content="Flatee viewer">
+<meta property="og:description" content="Flat garment pieces to 3D shape, one slider.">
+<meta property="og:image" content="https://raw.githubusercontent.com/eulercodes/Flatee/main/assets/social-preview.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M8 12h32l16 16v24H8z' fill='%23e9a23b'/%3E%3C/svg%3E">
+<style>
+:root{--ink:#1d2433;--paper:#f3efe6;--panel:#fbf9f4;--line:#d8d1c2;--accent:#1f5f8b;--thread:#d0482f;--muted:#6b7385}
+@media (prefers-color-scheme:dark){:root{--ink:#e7e9ee;--paper:#141a26;--panel:#1b2332;--line:#2d3850;--accent:#7fb8e0;--thread:#ff8a6b;--muted:#98a2b8}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:14px/1.45 "Inter","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--paper);display:grid;grid-template-rows:auto 1fr auto;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;gap:16px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+h1{font:600 20px "Georgia","Times New Roman",serif;margin:0;letter-spacing:.01em}
+header .sp{flex:1}
+button,label.btn{font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+button:hover,label.btn:hover{border-color:var(--accent)}
+button:focus-visible,input:focus-visible,label.btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+input[type=file]{position:absolute;opacity:0;width:0;height:0}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 230px;min-height:0}
+.pane{position:relative;min-height:0;border-right:1px solid var(--line)}
+.pane>canvas{width:100%;height:100%;display:block}
+.tag{position:absolute;left:12px;top:10px;color:var(--muted);font-size:12px;pointer-events:none}
+aside{padding:10px 12px;overflow:auto;background:var(--panel)}
+aside h2{font:600 13px system-ui;margin:0 0 6px}
+#stats{color:var(--muted);margin:0 0 10px;font-size:13px}
+#list{list-style:none;margin:0;padding:0}
+#list li{display:flex;gap:8px;align-items:center;padding:3px 4px;border-radius:4px;cursor:default;font-size:13px}
+#list li:hover,#list li.on{background:color-mix(in srgb,var(--accent) 16%,transparent)}
+#list i{width:11px;height:11px;border-radius:3px;flex:none}
+#list span{color:var(--muted);margin-left:auto}
+footer{display:flex;gap:16px;align-items:center;padding:10px 16px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+#t{flex:1;min-width:160px;accent-color:var(--thread)}
+footer output{width:54px;text-align:right;font-variant-numeric:tabular-nums}
+.opt{display:flex;gap:6px;align-items:center;color:var(--muted)}
+#drop{position:absolute;inset:0;display:none;place-items:center;background:color-mix(in srgb,var(--paper) 88%,transparent);font:600 18px Georgia,serif;z-index:3;text-align:center;padding:24px}
+#drop.on{display:grid}
+@media (max-width:900px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr auto}.pane{border-right:0;border-bottom:1px solid var(--line)}aside{max-height:150px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Flatee</h1>
+  <span id="title" class="opt"></span>
+  <span class="sp"></span>
+  <label class="btn">Open pattern.json<input id="file" type="file" accept=".json,application/json"></label>
+</header>
+<main>
+  <div class="pane"><canvas id="flat" aria-label="Flat 2D pattern pieces"></canvas><div class="tag">Flat pieces · scroll to zoom, drag to pan</div></div>
+  <div class="pane"><canvas id="gl" aria-label="3D assembled shape"></canvas><div class="tag">3D · drag to orbit</div>
+    <div id="drop">Drop a pattern.json here, or use Open pattern.json.</div></div>
+  <aside><h2>Pieces</h2><p id="stats">No pattern loaded.</p><ul id="list"></ul></aside>
+</main>
+<footer>
+  <button id="play" aria-label="Play assembly">Assemble</button>
+  <input id="t" type="range" min="0" max="1000" value="1000" aria-label="Assembly: flat to 3D">
+  <output id="tv">100%</output>
+  <label class="opt"><input id="color" type="checkbox"> Curvature colours</label>
+  <label class="opt"><input id="wire" type="checkbox"> Wireframe</label>
+  <label class="opt"><input id="yup" type="checkbox"> Y-up model</label>
+</footer>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let pat=null, meshes=[], seamLines=null, t=1, hover=-1;
+const pal=i=>{const h=(i*47)%360;return new THREE.Color().setHSL(h/360,.5,.62)};
+const ramp=v=>{const s=[[38,70,166],[43,163,168],[240,215,70],[214,48,49]],x=Math.min(Math.max(v,0),1)*3,i=Math.min(2,x|0),f=x-i;return s[i].map((c,k)=>(c*(1-f)+s[i+1][k]*f)/255)};
+
+/* ---------- 3D ---------- */
+const gl=$("gl"), renderer=new THREE.WebGLRenderer({canvas:gl,antialias:true});
+const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(40,1,1,100000), ctl=new THREE.OrbitControls(cam,gl);
+cam.up.set(0,0,1); ctl.enableDamping=true;
+scene.add(new THREE.HemisphereLight(0xffffff,0x556070,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.8); sun.position.set(1,-2,3); scene.add(sun);
+function sizeGL(){const r=gl.parentElement.getBoundingClientRect();renderer.setPixelRatio(devicePixelRatio);renderer.setSize(r.width,r.height,false);cam.aspect=r.width/r.height;cam.updateProjectionMatrix()}
+
+function build(p){
+  pat=p;
+  meshes.forEach(m=>{scene.remove(m.mesh);m.mesh.geometry.dispose()});meshes=[];
+  if(seamLines){scene.remove(seamLines);seamLines.geometry.dispose();seamLines=null}
+  const yup=$("yup").checked, W=p.sheet.width, H=p.sheet.height;
+  const bb=p.meta.bbox_mm||[300,300,300]; 
+  const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
+  p.panels.forEach(pn=>{const P=pn.positions3d;for(let i=0;i<P.length;i+=3)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],P[i+k]);hi[k]=Math.max(hi[k],P[i+k])}});
+  const c=lo.map((v,k)=>(v+hi[k])/2), ext=hi.map((v,k)=>v-lo[k]);
+  const up=yup?1:2;                       // model up axis
+  const scale=Math.max(...ext)/Math.max(W,H);
+  const gap=Math.max(...ext)*1.1;
+  p.panels.forEach((pn,idx)=>{
+    const n=pn.positions3d.length/3, to=new Float32Array(n*3), fr=new Float32Array(n*3);
+    for(let i=0;i<n;i++){
+      const x=pn.positions3d[i*3],y=pn.positions3d[i*3+1],z=pn.positions3d[i*3+2];
+      to[i*3]=x;to[i*3+1]=y;to[i*3+2]=z;
+      const u=(pn.uv[i*2]-W/2)*scale, v=(H/2-pn.uv[i*2+1])*scale;   // flat sheet, upright, in front of the model
+      if(yup){fr[i*3]=c[0]+u;fr[i*3+1]=c[1]+v;fr[i*3+2]=c[2]-gap}
+      else{fr[i*3]=c[0]+u;fr[i*3+1]=c[1]-gap;fr[i*3+2]=c[2]+v}
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute("position",new THREE.BufferAttribute(new Float32Array(to),3));
+    g.setAttribute("color",new THREE.BufferAttribute(new Float32Array(n*3),3));
+    g.setIndex(pn.faces);
+    const mat=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.85,metalness:0,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
+    const mesh=new THREE.Mesh(g,mat);scene.add(mesh);
+    meshes.push({mesh,to,fr,n,pn});
+  });
+  const segs=[];p.seams.forEach(s=>s.edges.forEach(e=>{segs.push([s.a,e[0],e[1]],[s.b,e[2],e[3]])}));
+  const sg=new THREE.BufferGeometry();sg.setAttribute("position",new THREE.BufferAttribute(new Float32Array(segs.length*6),3));
+  seamLines=new THREE.LineSegments(sg,new THREE.LineBasicMaterial({color:new THREE.Color(css("--thread"))}));seamLines.userData.segs=segs;scene.add(seamLines);
+  paintColors();pose();
+  const R=Math.max(...ext);cam.near=R/100;cam.far=R*30;cam.updateProjectionMatrix();
+  ctl.target.set(c[0],c[1],yup?c[2]-gap*.5:c[2]);
+  cam.position.set(c[0]+R*.9,c[1]-R*2.1,c[2]+R*.5);if(yup){cam.up.set(0,1,0);cam.position.set(c[0]+R*.9,c[1]+R*.5,c[2]+R*2.1)}else cam.up.set(0,0,1);
+  ctl.update();
+  $("title").textContent=`${p.meta.name||"pattern"} · ${p.meta.stats.panels} pieces · ${Math.round(p.sheet.width)}×${Math.round(p.sheet.height)} mm sheet`;
+  $("stats").textContent=`${p.meta.stats.panels} pieces, ${Object.entries(p.meta.stats.sides).map(([k,v])=>v+"×"+k+"-sided").join(", ")}. Worst stretch ${p.meta.stats.max_stretch_p95}.`;
+  const ul=$("list");ul.innerHTML="";
+  p.panels.forEach(pn=>{const li=document.createElement("li");li.innerHTML=`<i style="background:#${pal(pn.id).getHexString()}"></i>#${pn.id} · ${pn.sides} sides<span>${Math.round(pn.width_mm)} mm</span>`;
+    li.onmouseenter=()=>{hover=pn.id;li.classList.add("on");paintColors();draw2D()};li.onmouseleave=()=>{hover=-1;li.classList.remove("on");paintColors();draw2D()};ul.appendChild(li)});
+  fit2D();draw2D();
+}
+function paintColors(){
+  const cur=$("color").checked;
+  meshes.forEach(m=>{const a=m.mesh.geometry.attributes.color;for(let i=0;i<m.n;i++){
+    const col=cur?ramp(m.pn.curvature[i]):(()=>{const c=pal(m.pn.id);return[c.r,c.g,c.b]})();
+    const k=hover===m.pn.id?1.25:1;a.array[i*3]=Math.min(1,col[0]*k);a.array[i*3+1]=Math.min(1,col[1]*k);a.array[i*3+2]=Math.min(1,col[2]*k)}a.needsUpdate=true;m.mesh.material.wireframe=$("wire").checked});
+}
+const ease=x=>x*x*(3-2*x);
+function pose(){
+  const e=ease(t);
+  meshes.forEach(m=>{const a=m.mesh.geometry.attributes.position;for(let i=0;i<m.n*3;i++)a.array[i]=m.fr[i]+(m.to[i]-m.fr[i])*e;a.needsUpdate=true;m.mesh.geometry.computeVertexNormals();m.mesh.geometry.computeBoundingSphere()});
+  if(seamLines){const a=seamLines.geometry.attributes.position,S=seamLines.userData.segs;S.forEach((s,k)=>{const m=meshes[s[0]],A=m.mesh.geometry.attributes.position.array;
+    for(let j=0;j<3;j++){a.array[k*6+j]=A[s[1]*3+j];a.array[k*6+3+j]=A[s[2]*3+j]}});a.needsUpdate=true;seamLines.visible=true}
+}
+
+/* ---------- 2D sheet ---------- */
+const fl=$("flat"), cx=fl.getContext("2d"); let V2={s:1,x:0,y:0};
+function size2D(){const r=fl.parentElement.getBoundingClientRect(),d=devicePixelRatio;fl.width=r.width*d;fl.height=r.height*d}
+function fit2D(){if(!pat)return;const d=devicePixelRatio,s=Math.min(fl.width/(pat.sheet.width*1.04),fl.height/(pat.sheet.height*1.04));V2={s,x:(fl.width-pat.sheet.width*s)/2,y:(fl.height-pat.sheet.height*s)/2}}
+function draw2D(){
+  cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,fl.width,fl.height);if(!pat)return;
+  cx.setTransform(V2.s,0,0,V2.s,V2.x,V2.y);
+  cx.fillStyle=css("--panel");cx.fillRect(0,0,pat.sheet.width,pat.sheet.height);
+  cx.strokeStyle=css("--line");cx.lineWidth=1/V2.s;cx.strokeRect(0,0,pat.sheet.width,pat.sheet.height);
+  pat.panels.forEach(pn=>{const uv=pn.uv,b=pn.boundary;if(!b.length)return;
+    cx.beginPath();b.forEach((i,k)=>k?cx.lineTo(uv[i*2],uv[i*2+1]):cx.moveTo(uv[i*2],uv[i*2+1]));cx.closePath();
+    const c=pal(pn.id);cx.fillStyle="#"+c.getHexString();cx.globalAlpha=hover===pn.id?1:.85;cx.fill();cx.globalAlpha=1;
+    cx.strokeStyle=css("--ink");cx.lineWidth=(hover===pn.id?2.2:1)/V2.s;cx.stroke();
+    cx.fillStyle=css("--thread");pn.corners.forEach(k=>{const i=b[k];cx.beginPath();cx.arc(uv[i*2],uv[i*2+1],3.2/V2.s,0,7);cx.fill()});
+    let mx=0,my=0;b.forEach(i=>{mx+=uv[i*2];my+=uv[i*2+1]});mx/=b.length;my/=b.length;
+    cx.fillStyle="#1d2433";cx.font=`${12/V2.s}px system-ui`;cx.textAlign="center";cx.fillText(pn.id,mx,my+4/V2.s)});
+}
+let drag=null;
+fl.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY};fl.setPointerCapture(e.pointerId)};
+fl.onpointermove=e=>{if(!drag)return;const d=devicePixelRatio;V2.x+=(e.clientX-drag.x)*d;V2.y+=(e.clientY-drag.y)*d;drag={x:e.clientX,y:e.clientY};draw2D()};
+fl.onpointerup=()=>drag=null;
+fl.addEventListener("wheel",e=>{e.preventDefault();const d=devicePixelRatio,r=fl.getBoundingClientRect(),px=(e.clientX-r.left)*d,py=(e.clientY-r.top)*d,k=Math.exp(-e.deltaY*.0015);V2.x=px-(px-V2.x)*k;V2.y=py-(py-V2.y)*k;V2.s*=k;draw2D()},{passive:false});
+
+/* ---------- UI ---------- */
+function setT(v){t=v;$("t").value=Math.round(v*1000);$("tv").textContent=Math.round(v*100)+"%";pose()}
+$("t").oninput=e=>setT(e.target.value/1000);
+let anim=0;$("play").onclick=()=>{cancelAnimationFrame(anim);const t0=performance.now(),from=t>=.999?0:t;const step=now=>{const k=Math.min(1,(now-t0)/(3500*(1-from)));setT(from+(1-from)*k);if(k<1)anim=requestAnimationFrame(step)};anim=requestAnimationFrame(step)};
+["color","wire"].forEach(i=>$(i).onchange=paintColors);
+$("yup").onchange=()=>pat&&build(pat);
+function load(txt){try{const p=JSON.parse(txt);if(p.format!=="flatee.pattern")throw new Error("This is not a flatee.pattern file.");$("drop").classList.remove("on");build(p);setT(1)}catch(err){$("drop").textContent="Could not read that file: "+err.message;$("drop").classList.add("on")}}
+$("file").onchange=e=>e.target.files[0]&&e.target.files[0].text().then(load);
+addEventListener("dragover",e=>e.preventDefault());
+addEventListener("drop",e=>{e.preventDefault();e.dataTransfer.files[0]&&e.dataTransfer.files[0].text().then(load)});
+addEventListener("resize",()=>{sizeGL();size2D();fit2D();draw2D()});
+matchMedia("(prefers-color-scheme:dark)").onchange=()=>{draw2D();if(seamLines)seamLines.material.color.set(css("--thread"))};
+(function loop(){ctl.update();renderer.setClearColor(new THREE.Color(css("--paper")));renderer.render(scene,cam);requestAnimationFrame(loop)})();
+sizeGL();size2D();
+const q=new URLSearchParams(location.search).get("url")||"demo/pattern.json";
+fetch(q).then(r=>{if(!r.ok)throw 0;return r.text()}).then(load).catch(()=>{$("drop").textContent="Drop a pattern.json here, or use Open pattern.json.";$("drop").classList.add("on")});
+</script>
+</body>
+</html>

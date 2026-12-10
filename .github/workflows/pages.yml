@@ -1,0 +1,19 @@
+name: Pages
+on: { push: { branches: [main], paths: ["viewer/**", "flatee/**", "examples/**"] }, workflow_dispatch: {} }
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: true }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e . && python examples/make_demo.py && flatee run examples/demo_torso.stl -o out
+      - run: mkdir -p site && cp -r viewer/* site/ && cp out/pattern.json site/demo/pattern.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: d
+        uses: actions/deploy-pages@v4
