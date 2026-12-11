@@ -4,7 +4,10 @@ from dataclasses import dataclass, asdict, fields
 @dataclass
 class Params:
     """All tunables. Lengths are millimetres."""
+    up: str = "z"                  # model up axis (z or y); only used by the viewer
     unit_scale: float = 1.0        # multiply input coordinates to get mm
+    work_faces: int = 20000        # intermediate resolution used for smoothing
+    smooth_iters: int = 20         # Taubin passes that remove bumps far smaller than a panel
     target_faces: int = 3500       # decimation target (quadric: flat areas lose vertices first)
     ref_radius_mm: float = 100.0   # a sphere of this radius scores 1.0 on the curvature heatmap
     small_part_frac: float = 0.005 # drop shells smaller than this fraction of the largest shell

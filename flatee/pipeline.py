@@ -10,7 +10,7 @@ from .curvature import curvature
 from .panels import (analyze_panel, face_adjacency, fill_holes, grow, neighbours,
                      refine, smooth_borders)
 from .params import Params
-from .prep import decimate, flatten_small_features, load_mesh, surface_only
+from .prep import decimate, flatten_small_features, load_mesh, surface_only, taubin
 
 
 def prepare(path, p: Params, log=print):
@@ -20,10 +20,14 @@ def prepare(path, p: Params, log=print):
     V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, int)
     log(f"surface only: {len(F)} faces ({info['enclosed_shells_removed']} enclosed shells, "
         f"{info['tiny_shells_removed']} tiny shells removed)")
+    V, F = decimate(V, F, p.work_faces)
     s, _ = curvature(V, F, p.ref_radius_mm)
     V, nsm = flatten_small_features(V, F, s, p.min_feature_mm)
     if nsm:
         log(f"flattened {nsm} vertices of small high-curvature features")
+    if p.smooth_iters:
+        V = taubin(V, F, p.smooth_iters)
+        log(f"smoothed bumps ({p.smooth_iters} Taubin passes)")
     V, F = decimate(V, F, p.target_faces)
     log(f"decimated to {len(F)} faces / {len(V)} vertices")
     score, defect = curvature(V, F, p.ref_radius_mm)
@@ -118,7 +122,7 @@ def build_pattern(st, labels, p: Params, name="model"):
     return dict(format="flatee.pattern", version=1, units="mm",
                 meta=dict(name=name, source=st.get("source"), generator=f"flatee {__version__}",
                           created=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                          params=p.to_dict(), stats=stats, bbox_mm=np.round(bb, 1).tolist(), up="z"),
+                          params=p.to_dict(), stats=stats, bbox_mm=np.round(bb, 1).tolist(), up=p.up),
                 sheet=dict(width=round(W, 2), height=round(H, 2)), panels=panels, seams=seam_list)
 
 

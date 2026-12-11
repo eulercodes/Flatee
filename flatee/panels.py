@@ -277,7 +277,7 @@ def face_centroids(V, F, fids):
 
 
 def pca_axes(pts):
-    return np.linalg.svd(pts - pts.mean(0), full_matrices=False)[2]
+    return np.linalg.svd(pts - pts.mean(0), full_matrices=True)[2]
 
 
 def split_candidates(V, F, info, p):

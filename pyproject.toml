@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "flatee"
-version = "0.1.0"
+version = "0.1.1"
 description = "Turn 3D surfaces into flat 3- and 4-sided garment pattern pieces, with a JSON format and a web viewer."
 readme = "README.md"
 requires-python = ">=3.10"

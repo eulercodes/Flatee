@@ -124,3 +124,15 @@ def decimate(V, F, target_faces):
     m.update_faces(m.nondegenerate_faces())
     m.remove_unreferenced_vertices()
     return np.asarray(m.vertices), np.asarray(m.faces)
+
+
+def taubin(V, F, iters, lam=0.5, mu=-0.53):
+    """Volume-preserving smoothing: removes bumps much smaller than the panel size."""
+    n = len(V)
+    A = _adjacency(F, n)
+    P = sparse.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
+    V = V.copy()
+    for _ in range(iters):
+        for f in (lam, mu):
+            V = V + f * (P @ V - V)
+    return V
