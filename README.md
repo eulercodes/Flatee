@@ -59,11 +59,11 @@ Sizes are read from the model (after `--unit-scale`) and printed. Change them wi
 
 ## How it works
 
-1. **Surface only.** Duplicate and degenerate faces, tiny shells and enclosed shells are removed. For thick shells (armour, a chest piece with a lining) only the **outer skin** is kept: rays decide which side of the wall faces the outside, then the decision is smoothed over the surface. `--skin all` turns this off.
+1. **Surface only.** Duplicate and degenerate faces, tiny shells and enclosed shells are removed. For thick shells (armour, any piece with a lining) only the **outer skin** is kept: rays decide which side of the wall faces the outside, then the decision is smoothed over the surface. `--skin all` turns this off.
 2. **Heatmap.** Per-vertex curvature score 0 to 1 from the Gaussian (angle defect) and mean (cotangent) curvature.
 3. **Small parts.** Compact high-curvature clusters smaller than 30 mm are smoothed flat.
 4. **Decimate.** Quadric decimation removes vertices in flat areas first.
-5. **Cut.** Flat areas grow into big panels; panels stop growing when they absorb too much curvature. Each panel is flattened (LSCM), and split until it is a disc, has 3 or 4 corners and low stretch. Panels under 30 mm join a neighbour.
+5. **Cut.** Flat areas grow into big panels (crease-aware, with the angle defect averaged over a few rings); panels stop growing when they absorb too much curvature. Each panel is flattened (LSCM), and split until it is a disc, has 3 or 4 corners and low stretch. Tube-like pieces are cut open along one seam instead of being split in two. Panels under 30 mm join a neighbour, then a minimising pass merges neighbours whenever every rule still holds (`--no-minimize` to skip).
 6. **Finish.** Grain alignment, seam allowance or glue tabs, matching notches and labels, shelf-packed sheet.
 7. **Export.** JSON, SVG, PDF. See [docs/ALGORITHM.md](docs/ALGORITHM.md) and [docs/PATTERN_FORMAT.md](docs/PATTERN_FORMAT.md).
 

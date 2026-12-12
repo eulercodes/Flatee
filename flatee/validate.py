@@ -25,6 +25,11 @@ def validate(pattern, p: Params = None):
             v.append(dict(rule="disc", panel=pid, detail="panel is not a flattenable disc")); continue
         if pn["width_mm"] < p.min_size_mm:
             v.append(dict(rule="min_size", panel=pid, detail=f"width {pn['width_mm']} mm < {p.min_size_mm} mm"))
+        a = 0.5 * ((UV[Fc[:, 1], 0] - UV[Fc[:, 0], 0]) * (UV[Fc[:, 2], 1] - UV[Fc[:, 0], 1])
+                   - (UV[Fc[:, 2], 0] - UV[Fc[:, 0], 0]) * (UV[Fc[:, 1], 1] - UV[Fc[:, 0], 1]))
+        pos, neg = a[a > 0].sum(), -a[a < 0].sum()
+        if min(pos, neg) > 0.01 * (pos + neg):
+            v.append(dict(rule="foldover", panel=pid, detail=f"{min(pos, neg) / (pos + neg):.1%} of the piece is folded over itself"))
         st = stretch(P, Fc, UV)
         p95 = wpercentile(st, tri_areas(P, Fc))
         if p95 > p.max_stretch:

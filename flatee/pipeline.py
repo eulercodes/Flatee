@@ -8,7 +8,7 @@ import trimesh
 
 from . import __version__
 from .curvature import curvature
-from .panels import (analyze_panel, face_adjacency, relabel, dissolve_slivers, fill_holes, grow, neighbours, refine, smooth_borders)
+from .panels import (analyze_panel, dissolve_slivers, face_adjacency, fill_holes, grow, minimize_panels, neighbours, refine, relabel, smooth_borders)
 from .params import Params
 from .finish import finish_pattern
 from .prep import apply_size, clean_manifold, regularize, decimate, flatten_small_features, load_mesh, outer_skin, surface_only, taubin
@@ -47,13 +47,16 @@ def prepare(path, p: Params, log=print):
 def auto_segment(st, p: Params):
     lab = grow(st["F"], st["defect"], len(st["V"]), p.curv_budget, st["V"], p.crease_deg)
     labels = refine(st["V"], st["F"], fill_holes(st["V"], st["F"], lab), p)
+    if p.minimize:
+        labels = minimize_panels(st["V"], st["F"], labels, p)
     return settle(st, labels, p)
 
 
 def settle(st, labels, p):
     """Smooth the cut lines, then re-check the rules on the smoothed geometry (smoothing can squeeze tiny panels)."""
     st["V"] = smooth_borders(st["V"], st["F"], labels)
-    labels = refine(st["V"], st["F"], labels, p)           # splits and merges again on the smoothed geometry
+    for _ in range(2):                                    # splits and merges again on the smoothed geometry
+        labels = refine(st["V"], st["F"], labels, p)
     labels = dissolve_slivers(st["V"], st["F"], labels, p)
     return drop_slivers(st, labels, p)
 
@@ -120,16 +123,16 @@ def build_pattern(st, labels, p: Params, name="model"):
         i = infos[l]
         used = i["used"]
         gmap[l] = (n, used)
-        uv = rot[l] + np.array(off[n]) if rot[l] is not None else np.zeros((len(used), 2))
+        uv = rot[l] + np.array(off[n]) if rot[l] is not None else np.zeros((len(i["used_ext"]), 2))
         loop = i["loop"] or []
         panels.append(dict(
             id=n, sides=int(i["k"]), synthetic_corners=bool(i["synthetic"]), corners_capped=bool(i["capped"]), is_disc=bool(i["disc"]),
             area_mm2=round(i["area"], 2), width_mm=round(i["width"], 2),
             stretch_p95=round(i["st_p95"], 4), stretch_max=round(i["st_max"], 4),
-            positions3d=np.round(V[used], 3).ravel().tolist(),
+            positions3d=np.round(V[i["used_ext"]], 3).ravel().tolist(),
             uv=np.round(uv, 3).ravel().tolist(),
             faces=i["lf"].ravel().tolist(),
-            curvature=np.round(score[used], 3).tolist(),
+            curvature=np.round(score[i["used_ext"]], 3).tolist(),
             boundary=[int(x) for x in loop], corners=[int(x) for x in i["corners"]],
         ))
     seams = {}
@@ -143,6 +146,10 @@ def build_pattern(st, labels, p: Params, name="model"):
         rec = [int(np.searchsorted(ua, e[0])), int(np.searchsorted(ua, e[1])),
                int(np.searchsorted(ub, e[0])), int(np.searchsorted(ub, e[1]))]
         seams.setdefault((na, nb_), []).append(rec)
+    for n, l in enumerate(ids):                  # tube-like panels are cut open along one seam and join themselves
+        ss = infos[l]["selfseam"]
+        if ss:
+            seams.setdefault((n, n), []).extend([[ss[k][0], ss[k + 1][0], ss[k][1], ss[k + 1][1]] for k in range(len(ss) - 1)])
     seam_list = [dict(a=a, b=b, edges=v, length_mm=0.0) for (a, b), v in sorted(seams.items())]
     # real seam lengths
     for s_ in seam_list:

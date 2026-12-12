@@ -16,6 +16,7 @@ class Params:
     small_part_frac: float = 0.005 # drop shells smaller than this fraction of the largest shell
     min_feature_mm: float = 30.0   # high-curvature clusters smaller than this (the minimum panel size) are smoothed flat
     crease_deg: float = 50.0       # edges sharper than this are hard borders between panels (0 = off)
+    minimize: bool = True          # merge neighbouring panels while every rule still holds (fewer panels)
     curv_budget: float = 0.6       # radians of |angle defect| a panel may absorb while growing
     allowed_sides: tuple = (3, 4)  # panel side counts that are allowed
     corner_deg: float = 65.0       # turning angle that counts as a corner (softer bends are curved sides)

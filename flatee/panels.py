@@ -4,6 +4,7 @@ import heapq
 import numpy as np
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import dijkstra
 from scipy.sparse.linalg import lsqr, spsolve
 
 
@@ -26,6 +27,19 @@ def relabel(labels, pairs):
     return lab
 
 
+def _smooth_defect(F, defect, n, rings=3):
+    """Average the angle defect over a few rings so discretisation noise (zero mean) cancels,
+    while real Gaussian curvature (same sign over a region) survives."""
+    e = np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    A = sparse.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n))
+    A = ((A + A.T) > 0).astype(float).tocsr() + sparse.eye(n)
+    P = sparse.diags(1 / np.asarray(A.sum(1)).ravel()) @ A
+    d = defect.astype(float)
+    for _ in range(rings):
+        d = P @ d
+    return d * (defect.sum() / d.sum()) if abs(d.sum()) > 1e-9 else d
+
+
 def crease_mask(V, F, pairs, crease_deg):
     """True for face pairs whose dihedral angle exceeds crease_deg (hard edges such as rims and plate borders)."""
     if not crease_deg or crease_deg <= 0:
@@ -42,7 +56,7 @@ def grow(F, defect, nverts, budget, V=None, crease_deg=0.0):
     |angle defect| stays under budget. Flat zones therefore become one big panel."""
     pairs, edges = face_adjacency(F)
     hard = crease_mask(V, F, pairs, crease_deg) if V is not None else np.zeros(len(pairs), bool)
-    defect = np.abs(defect).copy()
+    defect = np.abs(_smooth_defect(F, defect, nverts))
     if hard.any():                           # curvature that sits on a crease is paid for by cutting there
         defect[np.unique(edges[hard])] = 0.0
     deg = np.maximum(np.bincount(F.ravel(), minlength=nverts), 1)
@@ -125,6 +139,72 @@ def boundary_loops(lf):
             loop.append(cur); seen.add(cur); cur = nxt.get(cur)
         loops.append(loop)
     return loops, ok, len(u)
+
+
+def annulus_cut(lv, lf, loops):
+    """Cut a tube-like patch (two boundary loops) open along the shortest path between the loops.
+
+    Returns (lv2, lf2, new_loop, selfseam) where the path vertices are duplicated and selfseam lists
+    (original index, copy index) pairs along the path, or None if the cut does not give a disc.
+    """
+    n = len(lv)
+    he = np.vstack([lf[:, [0, 1]], lf[:, [1, 2]], lf[:, [2, 0]]])
+    key = np.unique(np.sort(he, axis=1), axis=0)
+    w = np.linalg.norm(lv[key[:, 0]] - lv[key[:, 1]], axis=1)
+    G = sparse.coo_matrix((np.r_[w, w], (np.r_[key[:, 0], key[:, 1]], np.r_[key[:, 1], key[:, 0]])), shape=(n, n)).tocsr()
+    A, B = np.array(loops[0]), np.array(loops[1])
+    dist, pred, _src = dijkstra(G, directed=False, indices=A, min_only=True, return_predecessors=True)
+    b = int(B[np.argmin(dist[B])])
+    if not np.isfinite(dist[b]):
+        return None
+    path = [b]
+    while pred[path[-1]] >= 0:
+        path.append(int(pred[path[-1]]))
+    path = path[::-1]
+    if len(path) < 2:
+        return None
+    dirf = {}
+    for f, (a_, b_, c_) in enumerate(lf):
+        dirf[(int(a_), int(b_))] = f
+        dirf[(int(b_), int(c_))] = f
+        dirf[(int(c_), int(a_))] = f
+    pedges = {frozenset(e) for e in zip(path[:-1], path[1:])}
+    faces_of = {}
+    for f, tri in enumerate(lf):
+        for v in tri:
+            faces_of.setdefault(int(v), []).append(f)
+    lf2 = lf.copy()
+    dup = {}
+    for k, v in enumerate(path):
+        starts = []
+        if k > 0 and (v, path[k - 1]) in dirf:
+            starts.append(dirf[(v, path[k - 1])])
+        if k < len(path) - 1 and (path[k + 1], v) in dirf:
+            starts.append(dirf[(path[k + 1], v)])
+        if not starts:
+            return None
+        seen, stack = set(starts), list(starts)
+        while stack:
+            f = stack.pop()
+            for g in faces_of[v]:
+                if g in seen:
+                    continue
+                shared = (set(lf[f].tolist()) & set(lf[g].tolist())) - {v}
+                if shared and frozenset((v, next(iter(shared)))) not in pedges:
+                    seen.add(g)
+                    stack.append(g)
+        if len(seen) == len(faces_of[v]):
+            return None
+        dup[v] = n + len(dup)
+        for f in seen:
+            lf2[f][lf2[f] == v] = dup[v]
+    lv2 = np.vstack([lv, lv[[v for v in dup]]])
+    loops2, ok, ne = boundary_loops(lf2)
+    used = np.unique(lf2)
+    chi = len(used) - ne + len(lf2)
+    if not ok or len(loops2) != 1 or chi != 1:
+        return None
+    return lv2, lf2, loops2[0], [(v, d) for v, d in dup.items()]
 
 
 # ---------- flattening ----------
@@ -264,8 +344,15 @@ def analyze_panel(V, F, fids, p, want_uv=True, cap=False):
     loops, manifold, ne = boundary_loops(lf)
     chi = len(used) - ne + len(lf)
     disc = manifold and len(loops) == 1 and chi == 1
+    selfseam, used_ext = [], used
+    if not disc and manifold and len(loops) == 2 and chi == 0:
+        cut = annulus_cut(lv, lf, loops)
+        if cut:
+            lv, lf, loop_new, selfseam = cut
+            loops, disc = [loop_new], True
+            used_ext = np.r_[used, used[[v for v, _ in selfseam]]]
     area = float(0.5 * np.linalg.norm(np.cross(lv[lf[:, 1]] - lv[lf[:, 0]], lv[lf[:, 2]] - lv[lf[:, 0]]), axis=1).sum())
-    info = dict(fids=fids, used=used, lf=lf, lv=lv, disc=bool(disc), area=area, uv=None, loop=None,
+    info = dict(fids=fids, used=used, used_ext=used_ext, selfseam=selfseam, lf=lf, lv=lv, disc=bool(disc), area=area, uv=None, loop=None,
                 corners=[], synthetic=False, capped=False, k=0, st_p95=0.0, st_max=0.0, width=0.0)
     if not disc:
         c = lv - lv.mean(0)
@@ -568,4 +655,36 @@ def dissolve_slivers(V, F, labels, p, max_width=3.0):
                     break
             if not moved:
                 break
+    return relabel(labels, pairs)
+
+
+def minimize_panels(V, F, labels, p, margin=0.95, max_sweeps=40):
+    """Merge neighbouring panels whenever the merged panel still obeys every rule (disc or tube with one seam,
+    at most 4 corners, stretch within margin x limit). Cheapest merges first, several per sweep."""
+    pairs, edges = face_adjacency(F)
+    failed = set()
+    for _ in range(max_sweeps):
+        labels = relabel(labels, pairs)
+        nb = neighbours(V, F, labels, pairs, edges)
+        cnt = np.bincount(labels)
+        cands = []
+        for a, ns in nb.items():
+            for b in ns:
+                if a < b and (a, b, int(cnt[a]), int(cnt[b])) not in failed:
+                    cands.append((a, b))
+        scored = []
+        for a, b in cands:
+            i = analyze_panel(V, F, np.where((labels == a) | (labels == b))[0], p)
+            if i["disc"] and i["k"] <= max(p.allowed_sides) and i["st_p95"] <= p.max_stretch * margin and i["width"] >= p.min_size_mm:
+                scored.append((i["st_p95"], a, b))
+            else:
+                failed.add((a, b, int(cnt[a]), int(cnt[b])))
+        if not scored:
+            break
+        touched = set()
+        for _s, a, b in sorted(scored):
+            if a in touched or b in touched:
+                continue
+            labels[labels == b] = a
+            touched |= {a, b}
     return relabel(labels, pairs)

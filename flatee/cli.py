@@ -23,7 +23,10 @@ def _add_param_args(ap):
         if f.name == "allowed_sides":
             continue
         names = ["--" + f.name.replace("_", "-")] + ([ALIASES[f.name]] if f.name in ALIASES else [])
-        g.add_argument(*names, dest=f.name, type=type(f.default), default=None, help=f"default {f.default}")
+        if isinstance(f.default, bool):
+            g.add_argument(*names, dest=f.name, action=argparse.BooleanOptionalAction, default=None, help=f"default {f.default}")
+        else:
+            g.add_argument(*names, dest=f.name, type=type(f.default), default=None, help=f"default {f.default}")
 
 
 def _add_export_args(ap):

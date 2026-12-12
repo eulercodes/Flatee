@@ -52,6 +52,7 @@ def _layout(pat, width, margin, top, keep=False):
         return placed, W, H
     b = [_bounds(p) for p in items]
     dims = [(x1 - x0, y1 - y0) for x0, y0, x1, y1 in b]
+    width = max(width, max(w for w, _ in dims) + 2 * margin)       # a part wider than the sheet widens the sheet
     x, y, row = margin, top, 0.0
     placed = [None] * len(items)
     for i in sorted(range(len(items)), key=lambda i: -dims[i][1]):
@@ -81,7 +82,7 @@ def _tiles(placed, W, H, pw, ph, ov):
 def plan(pat, paper, orientation, margin, ov, pack, log=print):
     pw0, ph0 = parse_paper(paper)
     orients = [orientation] if orientation in ("portrait", "landscape") else ["portrait", "landscape"]
-    best = None
+    cands = []
     for o in orients:
         pgw, pgh = (pw0, ph0) if o == "portrait" else (ph0, pw0)
         pw, ph = pgw - 2 * margin, pgh - 2 * margin
@@ -94,11 +95,13 @@ def plan(pat, paper, orientation, margin, ov, pack, log=print):
                 placed, W, H = _layout(pat, W, 8.0, 46.0)
             rows, cols, sx, sy, need = _tiles(placed, W, H, pw, ph, ov)
             aspect = abs(math.log2(max(W, 1) / max(H, 1)))
-            score = (len(need) * (1 + 0.1 * aspect), rows * cols, W * H)
-            if best is None or score < best[0]:
-                best = (score, dict(orient=o, page=(pgw, pgh), pw=pw, ph=ph, placed=placed, W=W, H=H, rows=rows, cols=cols,
-                                    sx=sx, sy=sy, need=need, kind=kind))
-    return best[1]
+            cands.append((len(need), aspect, rows * cols, W * H,
+                          dict(orient=o, page=(pgw, pgh), pw=pw, ph=ph, placed=placed, W=W, H=H, rows=rows, cols=cols,
+                               sx=sx, sy=sy, need=need, kind=kind)))
+    fewest = min(c[0] for c in cands)
+    pool = [c for c in cands if c[0] <= math.ceil(fewest * 1.1)]      # near-minimal page counts, then the most compact shape
+    best = min(pool, key=lambda c: (c[1], c[0], c[2], c[3]))[4:]
+    return best[0]
 
 
 # ---------- drawing ----------

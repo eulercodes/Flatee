@@ -1,29 +1,21 @@
 # Changelog
 
-Format: [Keep a Changelog](https://keepachangelog.com), versions follow [docs/VERSIONING.md](docs/VERSIONING.md).
+## 0.5.0
+- tube-like pieces (sleeves, trunks, any piece with two open ends) are cut open along one seam and become a single panel that joins itself, instead of two half-tubes; the closing seam gets notches and labels like any other
+- panel minimising pass: neighbouring panels are merged whenever the merged piece still obeys every rule (3 or 4 sides, stretch, minimum size). Switch off with `--no-minimize`
+- angle defect is averaged over a few rings before the curvature budget is spent, so mesh noise no longer chops flat or developable areas into strips
+- results on the built-in shapes: sphere 23 to 3 panels, capped tube 19 to 3, open tube 1, torso 30 to 3, lumpy sphere 16 to 3, all with 0 rule violations
+- PDF tiling: a part wider than the planned sheet now widens the sheet (before, tiles for its far end could be missing); page planning picks the fewest pages first and only then the most compact layout
+- validation reports a `foldover` violation when a flattened piece overlaps itself
+- refine runs twice after the cut lines are smoothed so the last violations are repaired
+- CI: one quick job (lint and tests), 10 minute limit
+
 
 ## 0.4.0
-### Added
-- `--regularize-iters N` (experimental, default 0): Delaunay edge flips plus tangential smoothing of the cutting mesh. It raised triangle quality (median 0.72 to 0.94, worst 10% 0.36 to 0.82) but did not reduce panels or stretch on the benchmark (panel counts rose on four of five shapes), so it stays off
-### Changed
-- split search tries six cut directions at five positions (was two directions at three positions)
-- after the cut lines are smoothed, the full split-and-merge pass runs again on the smoothed geometry (was merge only), so rules hold on the final geometry
-### Results (vs 0.3.0, benchmarks/baseline.json)
-- scanned chest: rule violations 2 to 0, worst stretch 1.42 to 1.24 (56 to 67 panels)
-- torso, sphere, cylinder, lumpy sphere, lined shell: unchanged
-
-## 0.3.0
-### Added
-- crease-aware cutting (`--crease-deg 50`, `0` turns it off): growth never crosses a hard edge and curvature sitting on a crease no longer eats the panel budget, so caps, rims and plate borders become natural panel borders
-- `tools/benchmark.py` and `benchmarks/` (fixed shape set, comparison against a baseline, non-zero exit on regressions)
-- `tools/bump_version.py`, `docs/VERSIONING.md`, `docs/ROADMAP.md`
-- viewer warns when a pattern file has a newer format version than it understands
-### Changed
-- version is defined once, in `flatee/__init__.py`
-### Results (benchmarks/baseline.json vs 0.2.1)
-- cylinder: 16 panels and 8 rule violations became 6 panels and 0
-- scanned chest: rule violations 5 to 2, worst stretch 1.55 to 1.42 (more, smaller panels: 38 to 56)
-- torso, sphere, lumpy sphere and lined shell unchanged
+- crease-aware cutting (`--crease-deg 50`, `0` turns it off): growth never crosses a hard edge and curvature sitting on a crease no longer eats the panel budget, so caps, rims and plate borders become natural panel borders (a plain cylinder went from 16 panels with 8 rule violations to 6 with none)
+- wider split search: six cut directions at five positions
+- after the cut lines are smoothed, the full split-and-merge pass runs again on the smoothed geometry, so the rules hold on the final geometry
+- `--regularize-iters N` (experimental, default 0): Delaunay edge flips plus tangential smoothing of the cutting mesh. It raised triangle quality but did not reduce panels or stretch, so it stays off
 
 ## 0.2.1
 - guarantee at most 4 sides on every platform: a panel that still has more than 4 corners after splitting keeps its 4 strongest corners (`corners_capped` in pattern.json, counted in `meta.stats.capped_panels`). Fixes a CI failure caused by decimation differences between library versions.

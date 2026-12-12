@@ -9,6 +9,8 @@
 | Decimate | `prep.decimate` | quadric edge collapse; flat regions have almost zero error so they lose vertices first |
 | Grow | `panels.grow` | breadth-first regions from the flattest faces, each absorbing at most `curv_budget` radians of |angle defect|. Zero-curvature zones become one panel |
 | Smooth | `panels.smooth_labels` | diffusion of panel indicators so borders are clean curves |
+| Tubes | `panels.annulus_cut` | a piece with two boundary loops is cut along the shortest path between the loops (vertices duplicated for flattening only); the cut becomes a seam of the panel with itself |
+| Minimise | `panels.minimize_panels` | greedy merging of neighbours, cheapest first, while the merged piece is a disc (or tube), has at most 4 corners and stretch within 95% of the limit |
 | Refine | `panels.refine` | fills holes, then splits any panel that is not a disc, has more than 4 corners or has p95 stretch > `max_stretch` (cheapest of several 2D/3D planar cuts) |
 | Merge | `panels.merge_small` | panels narrower than `min_size_mm` join the neighbour with the longest shared border |
 | Borders | `panels.smooth_borders` | Taubin smoothing of shared cut lines (seams stay exact) |
