@@ -1,7 +1,7 @@
 """Rule checks for a pattern (used by the CLI, CI and the AI agent loop)."""
 import numpy as np
 
-from .panels import stretch
+from .panels import stretch, tri_areas, wpercentile
 from .params import Params
 
 
@@ -26,7 +26,7 @@ def validate(pattern, p: Params = None):
         if pn["width_mm"] < p.min_size_mm:
             v.append(dict(rule="min_size", panel=pid, detail=f"width {pn['width_mm']} mm < {p.min_size_mm} mm"))
         st = stretch(P, Fc, UV)
-        p95 = float(np.percentile(st, 95))
+        p95 = wpercentile(st, tri_areas(P, Fc))
         if p95 > p.max_stretch:
             v.append(dict(rule="stretch", panel=pid, detail=f"p95 stretch {p95:.3f} > {p.max_stretch}"))
     for s in pattern["seams"]:

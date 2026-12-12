@@ -3,7 +3,7 @@
 | Stage | Module | What happens |
 |---|---|---|
 | Load | `prep.load_mesh` | any supported format to one triangle mesh in mm |
-| Surface only | `prep.surface_only` | dedupe/degenerate removal, tiny shells dropped, shells enclosed by another shell dropped (winding-number test) |
+| Surface only | `prep.surface_only`, `prep.outer_skin` | dedupe/degenerate removal, tiny and enclosed shells dropped (winding number). Thick shells: each face gets an escape score (share of rays in a cone around its normal that reach infinity) compared with the face on the other side of the wall; the evidence is diffused over the surface with the rim cut away, so each skin is decided as a whole |
 | Heatmap | `curvature.curvature` | `score = clip(R·(√|K| + 0.25·H), 0, 1)`, R = `ref_radius_mm`, lightly smoothed. Developable shapes (cylinders) score low |
 | Small parts | `prep.flatten_small_features` | clusters of score > 0.7 smaller than `min_feature_mm` get Laplacian-smoothed |
 | Decimate | `prep.decimate` | quadric edge collapse; flat regions have almost zero error so they lose vertices first |
@@ -19,3 +19,15 @@
 Stretch of a triangle is `max(σ1, 1/σ2)` of its 3D→2D Jacobian; 1.0 means no distortion.
 
 Assumptions: "30 mm" is read as minimum panel width; "3 and 4 sides" means corner count, sides may be curved.
+
+## Finishing and export (0.2.0)
+
+| Stage | Module | What happens |
+|---|---|---|
+| Size | `prep.apply_size` | scale factor or target height/width/length (mm), per-axis if several targets |
+| Grain | `finish.grain_dir_2d` | the model's up vector is pushed through each triangle's 3D to 2D Jacobian, area-weighted; pieces are rotated so it points along the sheet axis |
+| Allowance | `finish.finish_pattern` | mitre offset of the stitch polygon (sew) or tabs on the lower-numbered side of each seam (glue) |
+| Notches | `finish.finish_pattern` | seam chains are parametrised by 3D arc length from a canonical end, so both sides get ticks at identical positions; 1, 2 or 3 ticks identify the seam |
+| Layout | `finish.finish_pattern` | shelf packing of cut outlines |
+| SVG | `sheet` | sheet at 1:1 or one file per part |
+| PDF | `pdfout` | candidate layouts (kept, or re-packed to 1 to 8 page widths, portrait and landscape) are scored by non-empty tile count with a mild penalty for extreme aspect ratios; a tile is printed only if geometry lies in the cell it owns |

@@ -4,19 +4,25 @@ import json
 from pathlib import Path
 
 import numpy as np
+import trimesh
 
 from . import __version__
 from .curvature import curvature
-from .panels import (analyze_panel, face_adjacency, fill_holes, grow, neighbours,
+from .panels import (analyze_panel, face_adjacency, relabel, dissolve_slivers, fill_holes, grow, merge_small, neighbours, repair_bad,
                      refine, smooth_borders)
 from .params import Params
-from .prep import decimate, flatten_small_features, load_mesh, surface_only, taubin
+from .finish import finish_pattern
+from .prep import apply_size, clean_manifold, decimate, flatten_small_features, load_mesh, outer_skin, surface_only, taubin
 
 
 def prepare(path, p: Params, log=print):
     mesh = load_mesh(path, p.unit_scale)
     log(f"loaded {len(mesh.faces)} faces")
+    Vs, size = apply_size(np.asarray(mesh.vertices, float), p, log)
+    mesh = trimesh.Trimesh(Vs, np.asarray(mesh.faces), process=False)
     mesh, info = surface_only(mesh, p.small_part_frac)
+    mesh, skin = outer_skin(mesh, p.skin, p.skin_rays, log)
+    info["skin"] = skin
     V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, int)
     log(f"surface only: {len(F)} faces ({info['enclosed_shells_removed']} enclosed shells, "
         f"{info['tiny_shells_removed']} tiny shells removed)")
@@ -29,16 +35,44 @@ def prepare(path, p: Params, log=print):
         V = taubin(V, F, p.smooth_iters)
         log(f"smoothed bumps ({p.smooth_iters} Taubin passes)")
     V, F = decimate(V, F, p.target_faces)
+    V, F = clean_manifold(V, F)
     log(f"decimated to {len(F)} faces / {len(V)} vertices")
     score, defect = curvature(V, F, p.ref_radius_mm)
-    return dict(V=V, F=F, score=score, defect=defect, prep=info, source=Path(path).name)
+    return dict(V=V, F=F, score=score, defect=defect, prep=info, source=Path(path).name, size=size)
 
 
 def auto_segment(st, p: Params):
     lab = grow(st["F"], st["defect"], len(st["V"]), p.curv_budget, st["V"])
     labels = refine(st["V"], st["F"], fill_holes(st["V"], st["F"], lab), p)
+    return settle(st, labels, p)
+
+
+def settle(st, labels, p):
+    """Smooth the cut lines, then re-check the rules on the smoothed geometry (smoothing can squeeze tiny panels)."""
     st["V"] = smooth_borders(st["V"], st["F"], labels)
-    return labels
+    labels = merge_small(st["V"], st["F"], labels, p)
+    labels = repair_bad(st["V"], st["F"], labels, p)
+    labels = merge_small(st["V"], st["F"], labels, p)
+    labels = dissolve_slivers(st["V"], st["F"], labels, p)
+    return drop_slivers(st, labels, p)
+
+
+def drop_slivers(st, labels, p, frac=0.002):
+    """Remove leftover specks (a few mm2) that break the rules and cannot be joined to any neighbour."""
+    V, F = st["V"], st["F"]
+    P = V[F]
+    area = 0.5 * np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1)
+    keep = np.ones(len(F), bool)
+    for l in np.unique(labels):
+        fids = np.where(labels == l)[0]
+        i = analyze_panel(V, F, fids, p)
+        if (i["width"] < p.min_size_mm or i["st_p95"] > p.max_stretch) and area[fids].sum() < frac * area.sum():
+            keep[fids] = False
+    if keep.all():
+        return labels
+    st["F"] = F[keep]
+    pairs, _ = face_adjacency(st["F"])
+    return relabel(labels[keep], pairs)
 
 
 def _pack(items, margin):
@@ -63,7 +97,7 @@ def build_pattern(st, labels, p: Params, name="model"):
     V, F, score = st["V"], st["F"], st["score"]
     pairs, edges = face_adjacency(F)
     ids = [int(l) for l in np.unique(labels)]
-    infos = {l: analyze_panel(V, F, np.where(labels == l)[0], p) for l in ids}
+    infos = {l: analyze_panel(V, F, np.where(labels == l)[0], p, cap=True) for l in ids}
     rot, sizes = {}, []
     for l in ids:
         i = infos[l]
@@ -88,7 +122,7 @@ def build_pattern(st, labels, p: Params, name="model"):
         uv = rot[l] + np.array(off[n]) if rot[l] is not None else np.zeros((len(used), 2))
         loop = i["loop"] or []
         panels.append(dict(
-            id=n, sides=int(i["k"]), synthetic_corners=bool(i["synthetic"]), is_disc=bool(i["disc"]),
+            id=n, sides=int(i["k"]), synthetic_corners=bool(i["synthetic"]), corners_capped=bool(i["capped"]), is_disc=bool(i["disc"]),
             area_mm2=round(i["area"], 2), width_mm=round(i["width"], 2),
             stretch_p95=round(i["st_p95"], 4), stretch_max=round(i["st_max"], 4),
             positions3d=np.round(V[used], 3).ravel().tolist(),
@@ -117,13 +151,15 @@ def build_pattern(st, labels, p: Params, name="model"):
                  sides={str(k): int(sum(1 for x in panels if x["sides"] == k)) for k in sorted({x["sides"] for x in panels})},
                  max_stretch_p95=round(max(x["stretch_p95"] for x in panels), 4),
                  min_width_mm=round(min(x["width_mm"] for x in panels), 2),
-                 total_area_mm2=round(sum(x["area_mm2"] for x in panels), 1))
+                 total_area_mm2=round(sum(x["area_mm2"] for x in panels), 1),
+                 capped_panels=sum(1 for x in panels if x["corners_capped"]))
     bb = np.ptp(V, axis=0)
-    return dict(format="flatee.pattern", version=1, units="mm",
+    pat = dict(format="flatee.pattern", version=1, units="mm",
                 meta=dict(name=name, source=st.get("source"), generator=f"flatee {__version__}",
                           created=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                          params=p.to_dict(), stats=stats, bbox_mm=np.round(bb, 1).tolist(), up=p.up),
+                          params=p.to_dict(), stats=stats, bbox_mm=np.round(bb, 1).tolist(), up=p.up, size=st.get("size")),
                 sheet=dict(width=round(W, 2), height=round(H, 2)), panels=panels, seams=seam_list)
+    return finish_pattern(pat, p)
 
 
 def analysis(st, labels, p: Params):
@@ -162,11 +198,11 @@ def analysis(st, labels, p: Params):
 
 def save_state(path, st, labels, p):
     np.savez_compressed(path, V=st["V"], F=st["F"], score=st["score"], defect=st["defect"], labels=labels,
-                        meta=json.dumps(dict(params=p.to_dict(), source=st.get("source"), prep=st.get("prep"))))
+                        meta=json.dumps(dict(params=p.to_dict(), source=st.get("source"), prep=st.get("prep"), size=st.get("size"))))
 
 
 def load_state(path):
     z = np.load(path, allow_pickle=False)
     meta = json.loads(str(z["meta"]))
-    st = dict(V=z["V"], F=z["F"], score=z["score"], defect=z["defect"], source=meta.get("source"), prep=meta.get("prep"))
+    st = dict(V=z["V"], F=z["F"], score=z["score"], defect=z["defect"], source=meta.get("source"), prep=meta.get("prep"), size=meta.get("size"))
     return st, z["labels"], Params.from_dict(meta["params"])

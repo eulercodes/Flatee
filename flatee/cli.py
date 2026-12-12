@@ -5,19 +5,36 @@ from dataclasses import fields
 from pathlib import Path
 
 from . import __version__
-from .export import write_heatmap, write_json, write_svg
+from .export import write_heatmap, write_json
+from .finish import finish_pattern, pattern_sizes, rescale
+from .panels import apply_ops, refine
 from .params import Params
-from .panels import apply_ops, refine, smooth_borders
-from .pipeline import analysis, auto_segment, build_pattern, load_state, prepare, save_state
+from .pipeline import analysis, auto_segment, build_pattern, load_state, prepare, save_state, settle
+from .prep import load_mesh
+from .sheet import write_parts_svg, write_sheet_svg
 from .validate import validate
+
+ALIASES = {"height_mm": "--height", "width_mm": "--width", "length_mm": "--length"}
 
 
 def _add_param_args(ap):
-    g = ap.add_argument_group("algorithm parameters")
+    g = ap.add_argument_group("algorithm, finishing and size parameters")
     for f in fields(Params):
         if f.name == "allowed_sides":
             continue
-        g.add_argument("--" + f.name.replace("_", "-"), type=type(f.default), default=None, help=f"default {f.default}")
+        names = ["--" + f.name.replace("_", "-")] + ([ALIASES[f.name]] if f.name in ALIASES else [])
+        g.add_argument(*names, dest=f.name, type=type(f.default), default=None, help=f"default {f.default}")
+
+
+def _add_export_args(ap):
+    g = ap.add_argument_group("export")
+    g.add_argument("--svg", choices=["sheet", "parts", "both", "none"], default="sheet", help="SVG: whole sheet, one file per part, both")
+    g.add_argument("--pdf", action="store_true", help="also write pattern.pdf (overview map, parts list, assembly guide, tiled pages)")
+    g.add_argument("--paper", default="A4", help="A5 A4 A3 A2 A1 A0 letter legal tabloid or WIDTHxHEIGHT in mm")
+    g.add_argument("--orientation", choices=["auto", "portrait", "landscape"], default="auto")
+    g.add_argument("--margin-mm", type=float, default=10.0, dest="page_margin")
+    g.add_argument("--overlap-mm", type=float, default=10.0, dest="overlap")
+    g.add_argument("--pack", choices=["auto", "keep"], default="auto", help="auto: re-pack parts to need the fewest pages; keep: use the pattern.json sheet")
 
 
 def _params(a, base=None):
@@ -29,20 +46,37 @@ def _params(a, base=None):
     return Params.from_dict(d)
 
 
-def _write_all(out, st, labels, p, name):
+def _emit(out, pat, a, log=print):
+    out.mkdir(parents=True, exist_ok=True)
+    write_json(pat, out / "pattern.json")
+    if a.svg in ("sheet", "both"):
+        write_sheet_svg(pat, out / "pattern.svg")
+    if a.svg in ("parts", "both"):
+        write_parts_svg(pat, out / "parts")
+    if a.pdf:
+        from .pdfout import write_pdf
+        r = write_pdf(pat, out / "pattern.pdf", a.paper, a.orientation, a.page_margin, a.overlap, a.pack)
+        log(f"pdf: {r['tile_pages']} printed pages ({r['grid'][0]} x {r['grid'][1]} grid, {r['orientation']}, layout {r['layout']}) "
+            f"+ overview, parts list and assembly guide")
+    sz = pat["meta"].get("size")
+    if sz:
+        log(f"size: model {sz['source_mm']} mm -> garment {sz['final_mm']} mm (scale {sz['scale']}); sheet {pat['sheet']['width']:.0f} x {pat['sheet']['height']:.0f} mm")
+
+
+def _write_all(out, st, labels, p, name, a):
     out.mkdir(parents=True, exist_ok=True)
     pat = build_pattern(st, labels, p, name)
-    write_json(pat, out / "pattern.json")
-    write_svg(pat, out / "pattern.svg")
     write_heatmap(st, out / "heatmap.ply")
     save_state(out / "state.npz", st, labels, p)
-    rep = analysis(st, labels, p)
-    (out / "analysis.json").write_text(json.dumps(rep, indent=1))
+    (out / "analysis.json").write_text(json.dumps(analysis(st, labels, p), indent=1))
     viol = validate(pat, p)
     (out / "violations.json").write_text(json.dumps(viol, indent=1))
     s = pat["meta"]["stats"]
     print(f"{s['panels']} panels, sides {s['sides']}, max p95 stretch {s['max_stretch_p95']}, "
           f"min width {s['min_width_mm']} mm, {len(viol)} rule violation(s) -> {out}")
+    if s.get("capped_panels"):
+        print(f"note: {s['capped_panels']} panel(s) kept the 4 strongest of more than 4 corners (marked corners_capped in pattern.json)")
+    _emit(out, pat, a)
     return viol
 
 
@@ -52,22 +86,33 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="full automatic pipeline")
     r.add_argument("model"); r.add_argument("-o", "--out", default="flatee-out")
-    _add_param_args(r)
+    _add_param_args(r); _add_export_args(r)
     an = sub.add_parser("analyze", help="prepare + auto-cut, write state.npz and analysis.json for an AI agent")
     an.add_argument("model"); an.add_argument("-o", "--out", default="flatee-work")
-    _add_param_args(an)
+    _add_param_args(an); _add_export_args(an)
     ap2 = sub.add_parser("apply", help="apply an agent plan (merge/split ops) to a saved state")
     ap2.add_argument("state"); ap2.add_argument("plan"); ap2.add_argument("-o", "--out", default=None)
     ap2.add_argument("--autofix", action="store_true", help="re-run rule enforcement after the plan")
+    _add_export_args(ap2)
     v = sub.add_parser("validate", help="check a pattern.json against the rules")
     v.add_argument("pattern"); v.add_argument("--min-size-mm", type=float); v.add_argument("--max-stretch", type=float)
+    sz = sub.add_parser("size", help="read the 3D model size and preview a scale (nothing is written)")
+    sz.add_argument("model"); _add_param_args(sz)
+    ex = sub.add_parser("export", help="re-export a pattern.json: change size, allowance, mode; write SVG and PDF")
+    ex.add_argument("pattern"); ex.add_argument("-o", "--out", default=None)
+    ex.add_argument("--scale", type=float, dest="scale_f", help="uniform scale factor for the whole pattern")
+    ex.add_argument("--height", type=float, dest="h"); ex.add_argument("--width", type=float, dest="w"); ex.add_argument("--length", type=float, dest="l")
+    ex.add_argument("--mode", choices=["sew", "glue"]); ex.add_argument("--seam-allowance-mm", type=float, dest="sa")
+    ex.add_argument("--tab-width-mm", type=float, dest="tab"); ex.add_argument("--grain-axis", choices=["x", "y"], dest="gaxis")
+    ex.add_argument("--notch-spacing-mm", type=float, dest="nspace")
+    _add_export_args(ex)
     a = ap.parse_args(argv)
 
     if a.cmd in ("run", "analyze"):
         p = _params(a)
         st = prepare(a.model, p)
         labels = auto_segment(st, p)
-        viol = _write_all(Path(a.out), st, labels, p, Path(a.model).stem)
+        viol = _write_all(Path(a.out), st, labels, p, Path(a.model).stem, a)
         return 0 if not viol or a.cmd == "analyze" else 2
     if a.cmd == "apply":
         st, labels, p = load_state(a.state)
@@ -79,8 +124,8 @@ def main(argv=None):
             print(" -", line)
         if a.autofix:
             labels = refine(st["V"], st["F"], labels, p)
-        st["V"] = smooth_borders(st["V"], st["F"], labels)
-        viol = _write_all(Path(a.out or Path(a.state).parent), st, labels, p, st.get("source") or "model")
+        labels = settle(st, labels, p)
+        viol = _write_all(Path(a.out or Path(a.state).parent), st, labels, p, st.get("source") or "model", a)
         return 0 if not viol else 2
     if a.cmd == "validate":
         pat = json.loads(Path(a.pattern).read_text())
@@ -90,6 +135,46 @@ def main(argv=None):
         viol = validate(pat, p)
         print(json.dumps(viol, indent=1) if viol else "ok: all rules satisfied")
         return 2 if viol else 0
+    if a.cmd == "size":
+        from .prep import apply_size
+        p = _params(a)
+        m = load_mesh(a.model, p.unit_scale)
+        V, info = apply_size(m.vertices, p, lambda *_: None)
+        ax = info["axes"]
+        print(f"model {Path(a.model).name}: {len(m.faces)} faces, up axis {p.up}")
+        for n in ("width", "height", "length"):
+            i = "xyz".index(ax[n])
+            print(f"  {n:<6} ({ax[n]}): {info['source_mm'][i]:>9.1f} mm  ->  {info['final_mm'][i]:>9.1f} mm   (scale {info['scale'][i]:.4g})")
+        return 0
+    if a.cmd == "export":
+        pat = json.loads(Path(a.pattern).read_text())
+        fin = pat["meta"].get("finish", {})
+        p = Params.from_dict(pat["meta"].get("params"))
+        p.mode = a.mode or fin.get("mode", "sew")
+        p.seam_allowance_mm = a.sa if a.sa is not None else (fin.get("seam_allowance_mm") or Params().seam_allowance_mm if p.mode == "sew" else p.seam_allowance_mm)
+        if a.tab: p.tab_width_mm = a.tab
+        p.grain_axis = a.gaxis or fin.get("grain_axis", "y")
+        p.grain_from = fin.get("grain_from", "up")
+        p.notch_spacing_mm = a.nspace or fin.get("notch_spacing_mm", 100.0)
+        size = pat["meta"].get("size") or {}
+        final = size.get("final_mm") or pat["meta"]["bbox_mm"]
+        up_i = 1 if pat["meta"].get("up") == "y" else 2
+        dep_i = 2 if up_i == 1 else 1
+        f = a.scale_f
+        for target, idx in ((a.h, up_i), (a.w, 0), (a.l, dep_i)):
+            if target:
+                if f is not None and a.scale_f:
+                    sys.exit("give one of --scale, --height, --width, --length (use `flatee run` for non-uniform sizes)")
+                f = target / final[idx]
+        if f and abs(f - 1) > 1e-9:
+            pat = rescale(pat, f)
+            print(f"rescaled by {f:.4f}")
+        pat = finish_pattern(pat, p)
+        out = Path(a.out or Path(a.pattern).parent)
+        _emit(out, pat, a)
+        sizes = pattern_sizes(pat)
+        print(f"{len(pat['panels'])} parts, total area {sizes['total_area_cm2']} cm2")
+        return 0
 
 
 if __name__ == "__main__":

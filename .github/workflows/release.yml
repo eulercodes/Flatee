@@ -10,7 +10,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -e ".[dev]" && python -m build
       - run: |
-          python examples/make_demo.py && flatee run examples/demo_torso.stl -o demo-out
+          python examples/make_demo.py && flatee run examples/demo_torso.stl -o demo-out --svg both --pdf
           zip -r flatee-viewer.zip viewer
           zip -r flatee-skill.zip skills schema
           zip -r flatee-demo.zip examples demo-out

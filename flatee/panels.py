@@ -178,7 +178,19 @@ def stretch(lv, lf, uv):
     return np.maximum(s[:, 0], 1 / np.maximum(s[:, 1], 1e-9))
 
 
-def find_corners(uv, loop, corner_deg, samples=96):
+def tri_areas(lv, lf):
+    P = lv[lf]
+    return 0.5 * np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1)
+
+
+def wpercentile(vals, w, q=95):
+    """Area-weighted percentile: sliver triangles from decimation do not dominate the distortion score."""
+    o = np.argsort(vals)
+    c = np.cumsum(w[o])
+    return float(vals[o][np.searchsorted(c, q / 100 * c[-1])])
+
+
+def find_corners(uv, loop, corner_deg, samples=96, max_corners=None):
     """Return (corner indices into loop, synthetic flag). Smooth outlines get synthetic corners.
 
     The outline is resampled and lightly smoothed first so mesh jaggedness is not mistaken for corners.
@@ -209,6 +221,9 @@ def find_corners(uv, loop, corner_deg, samples=96):
             break
         if all(min(abs(i - j), samples - abs(i - j)) * step > 0.1 * per for j in chosen):
             chosen.append(int(i))
+    capped = bool(max_corners and len(chosen) > max_corners)
+    if capped:                               # keep only the strongest corners (chosen is in strength order)
+        chosen = chosen[:max_corners]
     idx = []
     for i in chosen:
         d = np.abs(s - t[i])
@@ -223,17 +238,17 @@ def find_corners(uv, loop, corner_deg, samples=96):
             d = np.min(np.linalg.norm(P[:, None] - P[chosen][None], axis=2), axis=1)
             chosen.append(int(np.argmax(d)))
         chosen.sort()
-    return chosen, synth
+    return chosen, synth, capped
 
 
-def analyze_panel(V, F, fids, p, want_uv=True):
+def analyze_panel(V, F, fids, p, want_uv=True, cap=False):
     used, lf, lv = submesh(V, F, fids)
     loops, manifold, ne = boundary_loops(lf)
     chi = len(used) - ne + len(lf)
     disc = manifold and len(loops) == 1 and chi == 1
     area = float(0.5 * np.linalg.norm(np.cross(lv[lf[:, 1]] - lv[lf[:, 0]], lv[lf[:, 2]] - lv[lf[:, 0]]), axis=1).sum())
     info = dict(fids=fids, used=used, lf=lf, lv=lv, disc=bool(disc), area=area, uv=None, loop=None,
-                corners=[], synthetic=False, k=0, st_p95=0.0, st_max=0.0, width=0.0)
+                corners=[], synthetic=False, capped=False, k=0, st_p95=0.0, st_max=0.0, width=0.0)
     if not disc:
         c = lv - lv.mean(0)
         sv = np.linalg.svd(c, compute_uv=True)
@@ -246,9 +261,9 @@ def analyze_panel(V, F, fids, p, want_uv=True):
     c = uv - uv.mean(0)
     ax = np.linalg.svd(c, full_matrices=False)[2]
     ext = np.ptp(c @ ax.T, axis=0)
-    corners, synth = find_corners(uv, loop, p.corner_deg)
-    info.update(uv=uv, loop=loop, corners=corners, synthetic=synth, k=len(corners),
-                st_p95=float(np.percentile(st, 95)), st_max=float(st.max()), width=float(ext.min()))
+    corners, synth, capped = find_corners(uv, loop, p.corner_deg, max_corners=max(p.allowed_sides) if cap else None)
+    info.update(uv=uv, loop=loop, corners=corners, synthetic=synth, capped=capped, k=len(corners),
+                st_p95=wpercentile(st, tri_areas(lv, lf)), st_max=float(st.max()), width=float(ext.min()))
     return info
 
 
@@ -336,6 +351,8 @@ def refine(V, F, labels, p):
         labels = relabel(labels, pairs)
         if not changed:
             break
+    labels = merge_small(V, F, labels, p)
+    labels = repair_bad(V, F, labels, p)
     return merge_small(V, F, labels, p)
 
 
@@ -464,3 +481,71 @@ def smooth_borders(V, F, labels, iters=8, lam=0.5, mu=-0.53):
                 new[v] = V[v] + f * (0.5 * (V[a] + V[b]) - V[v])
             V = new
     return V
+
+
+def repair_bad(V, F, labels, p):
+    """Panels that still break the rules and cannot be split are merged into the neighbour that fixes them."""
+    pairs, edges = face_adjacency(F)
+    for _ in range(p.max_iter):
+        labels = relabel(labels, pairs)
+        nb = neighbours(V, F, labels, pairs, edges)
+        infos = {int(l): analyze_panel(V, F, np.where(labels == l)[0], p) for l in np.unique(labels)}
+        bad_ids = sorted([l for l, i in infos.items() if bad(i, p)], key=lambda l: -cost(infos[l], p))
+        touched, done = set(), False
+        for l in bad_ids:
+            if l in touched:
+                continue
+            for o, _ln in sorted(nb.get(l, {}).items(), key=lambda kv: -kv[1]):
+                if o in touched:
+                    continue
+                i = analyze_panel(V, F, np.where((labels == l) | (labels == o))[0], p)
+                if i["disc"] and cost(i, p) < cost(infos[l], p) + cost(infos[o], p) * 0.5 and i["width"] >= 0.0:
+                    if not bad(i, p) or cost(i, p) < cost(infos[l], p):
+                        labels[labels == l] = o
+                        touched |= {l, o}
+                        done = True
+                        break
+        if not done:
+            break
+    return relabel(labels, pairs)
+
+
+def dissolve_slivers(V, F, labels, p, max_width=3.0):
+    """Last resort for near-collapsed panels that no whole-panel merge can absorb: hand their faces,
+    one by one, to the neighbouring panel they share the longest edge with (kept only if that panel stays a disc)."""
+    pairs, edges = face_adjacency(F)
+    labels = relabel(labels, pairs)
+    P = V[F]
+    area = 0.5 * np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1)
+    for l in np.unique(labels):
+        fids = np.where(labels == l)[0]
+        info = analyze_panel(V, F, fids, p)
+        if info["width"] >= max_width and info["area"] > 0.0005 * area.sum():
+            continue
+        for _ in range(len(fids)):
+            cur = np.where(labels == l)[0]
+            if not len(cur):
+                break
+            moved = False
+            for f in cur:
+                share = {}
+                for (a, b), e in zip(pairs, edges):
+                    if a == f or b == f:
+                        o = b if a == f else a
+                        if labels[o] != l:
+                            share[int(labels[o])] = share.get(int(labels[o]), 0.0) + float(np.linalg.norm(V[e[0]] - V[e[1]]))
+                if not share:
+                    continue
+                tgt = max(share, key=share.get)
+                trial = labels.copy()
+                trial[f] = tgt
+                i = analyze_panel(V, F, np.where(trial == tgt)[0], p)
+                rest = np.where(trial == l)[0]
+                ok_rest = (not len(rest)) or analyze_panel(V, F, rest, p)["disc"]
+                if i["disc"] and ok_rest:
+                    labels = trial
+                    moved = True
+                    break
+            if not moved:
+                break
+    return relabel(labels, pairs)

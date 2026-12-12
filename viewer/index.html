@@ -62,6 +62,7 @@ footer output{width:54px;text-align:right;font-variant-numeric:tabular-nums}
   <output id="tv">100%</output>
   <label class="opt"><input id="color" type="checkbox"> Curvature colours</label>
   <label class="opt"><input id="wire" type="checkbox"> Wireframe</label>
+  <label class="opt"><input id="marks" type="checkbox" checked> Cut line, grain, notches</label>
   <label class="opt"><input id="yup" type="checkbox"> Y-up model</label>
 </footer>
 <script src="vendor/three.min.js"></script>
@@ -120,7 +121,7 @@ function build(p){
   cam.position.set(c[0]+R*.9,c[1]-R*2.1,c[2]+R*.5);if(yup){cam.up.set(0,1,0);cam.position.set(c[0]+R*.9,c[1]+R*.5,c[2]+R*2.1)}else cam.up.set(0,0,1);
   ctl.update();
   $("title").textContent=`${p.meta.name||"pattern"} · ${p.meta.stats.panels} pieces · ${Math.round(p.sheet.width)}×${Math.round(p.sheet.height)} mm sheet`;
-  $("stats").textContent=`${p.meta.stats.panels} pieces, ${Object.entries(p.meta.stats.sides).map(([k,v])=>v+"×"+k+"-sided").join(", ")}. Worst stretch ${p.meta.stats.max_stretch_p95}.`;
+  $("stats").textContent=`${p.meta.stats.panels} pieces, ${Object.entries(p.meta.stats.sides).map(([k,v])=>v+"×"+k+"-sided").join(", ")}. Worst stretch ${p.meta.stats.max_stretch_p95}.`+(p.meta.size?` Garment ${p.meta.size.final_mm.map(Math.round).join(" × ")} mm.`:"");
   const ul=$("list");ul.innerHTML="";
   p.panels.forEach(pn=>{const li=document.createElement("li");li.innerHTML=`<i style="background:#${pal(pn.id).getHexString()}"></i>#${pn.id} · ${pn.sides} sides<span>${Math.round(pn.width_mm)} mm</span>`;
     li.onmouseenter=()=>{hover=pn.id;li.classList.add("on");paintColors();draw2D()};li.onmouseleave=()=>{hover=-1;li.classList.remove("on");paintColors();draw2D()};ul.appendChild(li)});
@@ -153,8 +154,14 @@ function draw2D(){
     cx.beginPath();b.forEach((i,k)=>k?cx.lineTo(uv[i*2],uv[i*2+1]):cx.moveTo(uv[i*2],uv[i*2+1]));cx.closePath();
     const c=pal(pn.id);cx.fillStyle="#"+c.getHexString();cx.globalAlpha=hover===pn.id?1:.85;cx.fill();cx.globalAlpha=1;
     cx.strokeStyle=css("--ink");cx.lineWidth=(hover===pn.id?2.2:1)/V2.s;cx.stroke();
+    if($("marks").checked){
+      if(pn.cut&&pn.cut.length){cx.beginPath();pn.cut.forEach((q,k)=>k?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]));cx.closePath();cx.strokeStyle=css("--ink");cx.lineWidth=1.4/V2.s;cx.stroke()}
+      if(pn.outline&&pn.outline.length){cx.beginPath();pn.outline.forEach((q,k)=>k?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]));cx.closePath();cx.setLineDash([4/V2.s,3/V2.s]);cx.strokeStyle="#d6232a";cx.lineWidth=1/V2.s;cx.stroke();cx.setLineDash([])}
+      cx.strokeStyle=css("--ink");cx.lineWidth=1.6/V2.s;(pn.notches||[]).forEach(n=>{cx.beginPath();cx.moveTo(n.a[0],n.a[1]);cx.lineTo(n.b[0],n.b[1]);cx.stroke()});
+      if(pn.grain){const[g0,g1]=pn.grain;cx.strokeStyle="#555";cx.lineWidth=1/V2.s;cx.beginPath();cx.moveTo(g0[0],g0[1]);cx.lineTo(g1[0],g1[1]);cx.stroke();[[g0,g1],[g1,g0]].forEach(([t,f])=>{const a=Math.atan2(t[1]-f[1],t[0]-f[0]),s=7;cx.beginPath();cx.moveTo(t[0],t[1]);cx.lineTo(t[0]+s*Math.cos(a+2.7),t[1]+s*Math.sin(a+2.7));cx.lineTo(t[0]+s*Math.cos(a-2.7),t[1]+s*Math.sin(a-2.7));cx.closePath();cx.fillStyle="#555";cx.fill()})}
+    }
     cx.fillStyle=css("--thread");pn.corners.forEach(k=>{const i=b[k];cx.beginPath();cx.arc(uv[i*2],uv[i*2+1],3.2/V2.s,0,7);cx.fill()});
-    let mx=0,my=0;b.forEach(i=>{mx+=uv[i*2];my+=uv[i*2+1]});mx/=b.length;my/=b.length;
+    let mx=0,my=0;b.forEach(i=>{mx+=uv[i*2];my+=uv[i*2+1]});mx/=b.length;my/=b.length;if(pn.label_at){mx=pn.label_at[0];my=pn.label_at[1]}
     cx.fillStyle="#1d2433";cx.font=`${12/V2.s}px system-ui`;cx.textAlign="center";cx.fillText(pn.id,mx,my+4/V2.s)});
 }
 let drag=null;
@@ -168,6 +175,7 @@ function setT(v){t=v;$("t").value=Math.round(v*1000);$("tv").textContent=Math.ro
 $("t").oninput=e=>setT(e.target.value/1000);
 let anim=0;$("play").onclick=()=>{cancelAnimationFrame(anim);const t0=performance.now(),from=t>=.999?0:t;const step=now=>{const k=Math.min(1,(now-t0)/(3500*(1-from)));setT(from+(1-from)*k);if(k<1)anim=requestAnimationFrame(step)};anim=requestAnimationFrame(step)};
 ["color","wire"].forEach(i=>$(i).onchange=paintColors);
+$("marks").onchange=draw2D;
 $("yup").onchange=()=>pat&&build(pat);
 function load(txt){try{const p=JSON.parse(txt);if(p.format!=="flatee.pattern")throw new Error("This is not a flatee.pattern file.");$("drop").classList.remove("on");$("yup").checked=p.meta.up==="y";build(p);setT(1)}catch(err){$("drop").textContent="Could not read that file: "+err.message;$("drop").classList.add("on")}}
 $("file").onchange=e=>e.target.files[0]&&e.target.files[0].text().then(load);

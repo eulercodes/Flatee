@@ -110,3 +110,95 @@ def test_pattern_matches_schema_basics(demo_dir):
     assert set(schema["required"]) <= set(pat)
     for pn in pat["panels"]:
         assert len(pn["positions3d"]) % 3 == 0 and len(pn["uv"]) == len(pn["positions3d"]) // 3 * 2
+
+
+def _pattern(demo_dir, **kw):
+    p = Params(**kw)
+    st = prepare(demo_dir / "demo_torso.stl", p, log=lambda *_: None)
+    return build_pattern(st, auto_segment(st, p), p, "demo"), p
+
+
+def test_thick_shell_keeps_outer_skin_only():
+    import trimesh as tm
+    from flatee.prep import outer_skin
+    outer = tm.creation.icosphere(subdivisions=3, radius=100)
+    inner = tm.creation.icosphere(subdivisions=3, radius=90)
+    inner.invert()
+    shell = tm.util.concatenate([outer, inner])
+    # open a hole in the top so the cavity is visible from outside (like a real garment piece)
+    keep = shell.triangles_center[:, 2] < 85
+    shell = tm.Trimesh(shell.vertices, shell.faces[keep], process=False)
+    out, info = outer_skin(shell, "auto", log=lambda *_: None)
+    assert info["skin"] == "outer"
+    r = np.linalg.norm(out.triangles_center, axis=1)
+    assert (r > 95).mean() > 0.98 and len(out.faces) < len(shell.faces) * 0.6
+
+
+def test_single_skin_is_untouched(demo_dir):
+    from flatee.prep import outer_skin
+    m = trimesh.creation.icosphere(subdivisions=3, radius=100)
+    out, info = outer_skin(m, "auto", log=lambda *_: None)
+    assert info["skin"] == "single" and len(out.faces) == len(m.faces)
+
+
+def test_seam_allowance_grain_notches(demo_dir):
+    pat, p = _pattern(demo_dir)
+    for pn in pat["panels"]:
+        from shapely.geometry import Polygon
+        fin, cut = Polygon(pn["outline"]), Polygon(pn["cut"])
+        assert cut.contains(fin.buffer(-0.01)) and abs(cut.distance(fin.exterior) - 0) < 1e-6 or cut.area > fin.area
+        assert cut.area > fin.area
+        if pn["grain"]:
+            (x0, y0), (x1, y1) = pn["grain"]
+            assert abs(x1 - x0) < 1e-6 and abs(y1 - y0) > 5          # vertical grain by default
+    assert sum(len(pn["notches"]) for pn in pat["panels"]) > 10
+    # each seam has the same number of notch groups on both sides
+    for s in pat["seams"]:
+        na = sum(1 for n in pat["panels"][s["a"]]["notches"] if n["seam"] == s["id"])
+        nb = sum(1 for n in pat["panels"][s["b"]]["notches"] if n["seam"] == s["id"])
+        assert na == nb
+
+
+def test_glue_mode_has_tabs(demo_dir):
+    pat, _ = _pattern(demo_dir, mode="glue")
+    assert sum(len(pn["tabs"]) for pn in pat["panels"]) > 5
+
+
+def test_size_scale_and_target_height(demo_dir):
+    pat1, _ = _pattern(demo_dir)
+    pat2, _ = _pattern(demo_dir, scale=2.0)
+    pat3, _ = _pattern(demo_dir, height_mm=1000.0)
+    assert abs(pat2["meta"]["size"]["final_mm"][2] - 1000.0) < 1
+    assert abs(pat3["meta"]["size"]["final_mm"][2] - 1000.0) < 1
+    assert abs(pat2["meta"]["stats"]["total_area_mm2"] / pat1["meta"]["stats"]["total_area_mm2"] - 4) < 0.3
+
+
+def test_rescale_and_export_pdf_svg(demo_dir, tmp_path):
+    from flatee.finish import finish_pattern, rescale
+    from flatee.pdfout import write_pdf
+    from flatee.sheet import write_parts_svg, write_sheet_svg
+    pat, p = _pattern(demo_dir)
+    area = pat["meta"]["stats"]["total_area_mm2"]
+    pat = finish_pattern(rescale(pat, 1.5), p)
+    assert abs(pat["meta"]["stats"]["total_area_mm2"] / area - 2.25) < 0.01
+    assert validate(pat, p) == []
+    write_sheet_svg(pat, tmp_path / "s.svg")
+    files = write_parts_svg(pat, tmp_path / "parts")
+    assert len(files) == len(pat["panels"])
+    assert "50 x 30 mm check box" in (tmp_path / "s.svg").read_text()
+    r = write_pdf(pat, tmp_path / "p.pdf", paper="A4")
+    assert r["tile_pages"] >= 1 and (tmp_path / "p.pdf").read_bytes()[:4] == b"%PDF"
+    r2 = write_pdf(pat, tmp_path / "p3.pdf", paper="A3", orientation="landscape")
+    assert r2["tile_pages"] <= r["tile_pages"]
+
+
+def test_corner_cap_guarantees_at_most_four_sides():
+    from flatee.panels import find_corners
+    ang = np.linspace(0, 2 * np.pi, 5, endpoint=False)
+    pent = np.c_[np.cos(ang), np.sin(ang)] * 100          # a regular pentagon has 5 real corners
+    pts = np.vstack([np.linspace(pent[i], pent[(i + 1) % 5], 20, endpoint=False) for i in range(5)])
+    loop = list(range(len(pts)))
+    free, _, capped_free = find_corners(pts, loop, 40.0)
+    capped, _, flag = find_corners(pts, loop, 40.0, max_corners=4)
+    assert len(free) == 5 and not capped_free
+    assert len(capped) == 4 and flag

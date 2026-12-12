@@ -26,6 +26,11 @@
           "uv": { "type": "array", "items": { "type": "number" }, "description": "Flat xy pairs, position on the cutting sheet (mm, y down, outside of fabric facing up)." },
           "faces": { "type": "array", "items": { "type": "integer" }, "description": "Flat triples of panel-local vertex indices." },
           "curvature": { "type": "array", "items": { "type": "number" }, "description": "Heatmap score 0..1 per vertex." },
+          "outline": { "type": "array", "description": "Stitch line polygon [[x,y],...] in sheet mm." },
+          "cut": { "type": "array", "description": "Cut line polygon (allowance or tabs included)." },
+          "tabs": { "type": "array" }, "notches": { "type": "array" }, "labels": { "type": "array" },
+          "grain": { "type": ["array", "null"], "description": "Two points [[x,y],[x,y]]." },
+          "size_mm": { "type": "object" },
           "boundary": { "type": "array", "items": { "type": "integer" }, "description": "Ordered outline as vertex indices." },
           "corners": { "type": "array", "items": { "type": "integer" }, "description": "Indices into boundary that are corners." }
         }

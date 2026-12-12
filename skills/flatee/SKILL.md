@@ -22,7 +22,9 @@ inside the rules below. Never edit `pattern.json` by hand.
 
 1. Install if needed: `pip install flatee` (STEP files: `pip install "flatee[step]"`).
 2. Prepare and auto-cut: `flatee analyze model.stl -o work/`
-   If the model is not in millimetres add `--unit-scale 1000` (metres) or `--unit-scale 25.4` (inches).
+   If the model is not in millimetres add `--unit-scale 1000` (metres) or `--unit-scale 25.4` (inches). Check sizes first with
+   `flatee size model.stl [--unit-scale ...] [--up y]` and set the wanted size with `--scale`, `--height`, `--width` or `--length`.
+   Thick or lined shells are reduced to their outer skin automatically (`--skin all` to keep everything).
 3. Read `work/analysis.json`. It lists every panel with `area_mm2`, `width_mm`, `sides`, `stretch_p95`,
    `mean_curvature`, `centroid`, `bbox_min/max`, `neighbours` (id: shared border length in mm) and `issues`.
    Also read `work/violations.json`.
@@ -45,8 +47,11 @@ inside the rules below. Never edit `pattern.json` by hand.
    leftover rule violations after your edits).
 6. Read the new `violations.json` and `analysis.json`. Repeat steps 4 to 5 until `violations.json` is
    `[]`. Stop after 6 rounds and report what is still open.
-7. Hand over `work/pattern.json` (viewer input), `work/pattern.svg` (flat sheet), `work/heatmap.ply`
-   (curvature colours). Tell the user to open the viewer and drag the slider.
+7. Export for the maker: `flatee export work/pattern.json -o work/ --svg both --pdf --paper A4` (add `--mode glue` for
+   paper or card models, `--seam-allowance-mm` to change the allowance, `--scale` or `--height` to resize). The PDF holds the overview
+   map, parts list, assembly guide and 1:1 tiled pages.
+8. Hand over `work/pattern.json` (viewer input), `pattern.svg`, `parts/`, `pattern.pdf`, `heatmap.ply`. Tell the user to
+   check the 100 mm bar after printing and to open the viewer and drag the slider.
 
 ## Judgement guide
 
@@ -60,6 +65,13 @@ inside the rules below. Never edit `pattern.json` by hand.
   direction of strongest curvature. For `not_a_disc` split with `axis` = `minor` first.
 - Panels under 30 mm wide: merge into the neighbour with the longest shared border.
 - Do not change the rules to make a model pass. Only raise `max_stretch` if the user asks, and say so.
+
+## Finishing rules
+
+- Seam allowance 6 mm on every cut line (sew mode) or 10 mm glue tabs (glue mode). Grain runs along the model's up axis.
+- Notches are generated automatically and match across each seam: do not move them. Splits and merges change seam numbers, so
+  re-read `analysis.json` after every `apply`.
+- Never print or hand over a pattern whose `violations.json` is not `[]` without saying exactly which rules are broken.
 
 ## Report back
 

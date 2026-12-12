@@ -11,4 +11,4 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
-      - run: python examples/make_demo.py && flatee run examples/demo_torso.stl -o out && flatee validate out/pattern.json
+      - run: python examples/make_demo.py && flatee run examples/demo_torso.stl -o out --svg both --pdf && flatee validate out/pattern.json

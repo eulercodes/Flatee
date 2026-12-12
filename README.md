@@ -24,21 +24,48 @@ Formats: STL, OBJ, PLY, OFF, GLB/GLTF, 3MF, STEP/STP. Coordinates are read as mi
 ## Use
 
 ```bash
-flatee run model.stl -o out/        # full automatic run
-flatee validate out/pattern.json    # check the rules
+flatee size model.stl --unit-scale 25.4 --up y        # read the model size, preview a scale
+flatee run model.stl -o out/ --svg both --pdf          # algorithm, then SVG (sheet + parts) and tiled PDF
+flatee validate out/pattern.json                       # check the rules
 ```
 
-`out/` contains `pattern.json` (viewer input), `pattern.svg` (flat sheet), `heatmap.ply` (curvature colours),
-`analysis.json`, `violations.json` and `state.npz`.
+`out/` has `pattern.json` (viewer input), `pattern.svg` (whole sheet, 1:1), `parts/part_000.svg …` (one file per part),
+`pattern.pdf`, `heatmap.ply`, `analysis.json`, `violations.json` and `state.npz`.
+
+### Size
+Sizes are read from the model (after `--unit-scale`) and printed. Change them with one of:
+
+| option | meaning |
+|---|---|
+| `--scale 1.2` | uniform scale factor |
+| `--height 600` | target size along the up axis, everything else follows |
+| `--width 400` / `--length 250` | same for x / depth. Giving two or more targets scales each axis separately |
+
+`--up y` tells Flatee the model is Y-up (default Z-up). Resize an existing pattern without re-running the algorithm:
+`flatee export out/pattern.json --height 700 --pdf`.
+
+### Seam allowance, grain, notches, tabs
+- **Seam allowance** `--seam-allowance-mm 6` (default 6): solid black = cut line, dashed red = stitch line.
+- **Grain** lines follow the model's up axis (`--grain-from up|x|y|z`) and run vertically on the sheet (`--grain-axis x` for horizontal).
+- **Notches** match across every seam: 1, 2 or 3 ticks identify the seam, and each part carries `S12->#7` labels (seam 12, joins part 7).
+- **Glue mode** `--mode glue --tab-width-mm 10`: tabs on one side of each seam instead of an allowance, labelled `glue S12`.
+
+### SVG and PDF
+- `--svg sheet|parts|both|none`: the whole sheet at 1:1 (with a 100 mm check bar and a 50 x 30 mm box) or one SVG per part.
+- `--pdf --paper A4|A3|A2|letter|WxH --orientation auto --overlap-mm 10 --margin-mm 10`: page 1 is the **overview map**
+  (tile grid, page numbers, part ids, scale bar, model and garment sizes), then the **parts list** and the **assembly guide**
+  (sewing/glue order, seam lengths, notch counts), then the tiled pages at 100 %. Smart tiling re-packs the parts for
+  the fewest pages, skips empty tiles, prints registration marks, shaded overlap strips, neighbour page numbers and the part id on every page it appears on.
 
 ## How it works
 
-1. **Surface only.** Duplicate and degenerate faces, tiny shells and shells enclosed by another shell (the "guts") are removed.
+1. **Surface only.** Duplicate and degenerate faces, tiny shells and enclosed shells are removed. For thick shells (armour, a chest piece with a lining) only the **outer skin** is kept: rays decide which side of the wall faces the outside, then the decision is smoothed over the surface. `--skin all` turns this off.
 2. **Heatmap.** Per-vertex curvature score 0 to 1 from the Gaussian (angle defect) and mean (cotangent) curvature.
 3. **Small parts.** Compact high-curvature clusters smaller than 30 mm are smoothed flat.
 4. **Decimate.** Quadric decimation removes vertices in flat areas first.
 5. **Cut.** Flat areas grow into big panels; panels stop growing when they absorb too much curvature. Each panel is flattened (LSCM), and split until it is a disc, has 3 or 4 corners and low stretch. Panels under 30 mm join a neighbour.
-6. **Export.** Panels are packed onto a sheet and written with seams. See [docs/ALGORITHM.md](docs/ALGORITHM.md) and [docs/PATTERN_FORMAT.md](docs/PATTERN_FORMAT.md).
+6. **Finish.** Grain alignment, seam allowance or glue tabs, matching notches and labels, shelf-packed sheet.
+7. **Export.** JSON, SVG, PDF. See [docs/ALGORITHM.md](docs/ALGORITHM.md) and [docs/PATTERN_FORMAT.md](docs/PATTERN_FORMAT.md).
 
 ## AI agent skill
 
@@ -54,7 +81,7 @@ Rough or scanned surfaces: raise `--smooth-iters` (e.g. 150) and lower `--ref-ra
 
 ## Limits
 
-Fabric is treated as isotropic and non-stretching; seam allowance, grain lines and notches are not added yet.
+Fabric is treated as isotropic and non-stretching. Outer-skin detection uses ray casting (install `flatee[fast]` for embree speed on big meshes).
 STEP is tessellated by the optional `cascadio` package. See [CHANGELOG](CHANGELOG.md).
 
 ## Contributing

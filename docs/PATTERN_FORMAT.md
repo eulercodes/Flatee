@@ -9,3 +9,9 @@ Schema: [`schema/pattern.schema.json`](../schema/pattern.schema.json). Units are
 - `seams[]`: `{a, b, edges: [[a_v0, a_v1, b_v0, b_v1], ...]}` the same 3D edge in both panels.
 
 The viewer interpolates each vertex from `uv` to `positions3d` with the slider.
+
+## Added in 0.2.0 (finishing)
+Per panel, in sheet coordinates (mm): `outline` (stitch line polygon), `cut` (outline plus allowance, or plus tabs), `tabs`
+(`{seam, other, poly}` in glue mode), `notches` (`{seam, a, b}` segments), `labels` (`{text, at, size}`), `grain` (two points),
+`label_at`, `size_mm` (`finished` and `cut` bounding boxes), `boundary_len_mm`. Per seam: `id` (S number) and `notch_count`.
+`meta.size` holds `source_mm`, `scale`, `final_mm` and the axis names, `meta.finish` the finishing options.
