@@ -24,6 +24,7 @@ inside the rules below. Never edit `pattern.json` by hand.
 2. Prepare and auto-cut: `flatee analyze model.stl -o work/`
    If the model is not in millimetres add `--unit-scale 1000` (metres) or `--unit-scale 25.4` (inches). Check sizes first with
    `flatee size model.stl [--unit-scale ...] [--up y]` and set the wanted size with `--scale`, `--height`, `--width` or `--length`.
+   Pick the material with `--fabric woven|knit|stretch|leather|paper` (sets the stretch limit and allowance).
    Thick or lined shells are reduced to their outer skin automatically (`--skin all` to keep everything).
 3. Read `work/analysis.json`. It lists every panel with `area_mm2`, `width_mm`, `sides`, `stretch_p95`,
    `mean_curvature`, `centroid`, `bbox_min/max`, `neighbours` (id: shared border length in mm) and `issues`.
@@ -48,7 +49,7 @@ inside the rules below. Never edit `pattern.json` by hand.
 6. Read the new `violations.json` and `analysis.json`. Repeat steps 4 to 5 until `violations.json` is
    `[]`. Stop after 6 rounds and report what is still open.
 7. Export for the maker: `flatee export work/pattern.json -o work/ --svg both --pdf --paper A4` (add `--mode glue` for
-   paper or card models, `--seam-allowance-mm` to change the allowance, `--scale` or `--height` to resize). The PDF holds the overview
+   paper or card models, `--dxf` for cutters, `--nest-width MM` for a fabric-length estimate, `--seam-allowance-mm` to change the allowance, `--scale` or `--height` to resize). The PDF holds the overview
    map, parts list, assembly guide and 1:1 tiled pages.
 8. Hand over `work/pattern.json` (viewer input), `pattern.svg`, `parts/`, `pattern.pdf`, `heatmap.ply`. Tell the user to
    check the 100 mm bar after printing and to open the viewer and drag the slider.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+- fabric presets `--fabric woven|knit|stretch|leather|paper`: stretch limit, seam allowance and mode in one option; explicit options still win
+- DXF export (`--dxf`, optional extra `flatee[dxf]`) with layers CUT, STITCH, GRAIN, NOTCH, TEXT, TAB
+- nesting on a fabric roll (`--nest-width MM`): `nest.svg`, optional `nested.dxf`, length in metres and yards, recorded in `meta.nesting`
+- `flatee export --fabric ...` applies a preset's allowance and mode to an existing pattern
+
 ## 0.5.0
 - tube-like pieces (sleeves, trunks, any piece with two open ends) are cut open along one seam and become a single panel that joins itself, instead of two half-tubes; the closing seam gets notches and labels like any other
 - panel minimising pass: neighbouring panels are merged whenever the merged piece still obeys every rule (3 or 4 sides, stretch, minimum size). Switch off with `--no-minimize`

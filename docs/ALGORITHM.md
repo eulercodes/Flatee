@@ -31,5 +31,8 @@ Assumptions: "30 mm" is read as minimum panel width; "3 and 4 sides" means corne
 | Allowance | `finish.finish_pattern` | mitre offset of the stitch polygon (sew) or tabs on the lower-numbered side of each seam (glue) |
 | Notches | `finish.finish_pattern` | seam chains are parametrised by 3D arc length from a canonical end, so both sides get ticks at identical positions; 1, 2 or 3 ticks identify the seam |
 | Layout | `finish.finish_pattern` | shelf packing of cut outlines |
+| Fabric | `params.FABRICS` | presets fill stretch limit, allowance and mode before explicit options are applied |
+| DXF | `dxf` | closed polylines per layer, y flipped to CAD orientation |
+| Nesting | `nest` | shelf layout on a roll of given width, grain along the length, reports length and utilisation |
 | SVG | `sheet` | sheet at 1:1 or one file per part |
 | PDF | `pdfout` | candidate layouts (kept, or re-packed to 1 to 8 page widths, portrait and landscape) are scored by non-empty tile count with a mild penalty for extreme aspect ratios; a tile is printed only if geometry lies in the cell it owns |

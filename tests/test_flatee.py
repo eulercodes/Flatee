@@ -276,3 +276,67 @@ def test_pdf_tiles_cover_every_part(demo_dir):
         pl = plan(pat, paper, orient, 10, 10, "auto")
         cover = unary_union([box(c * pl["sx"], r * pl["sy"], c * pl["sx"] + pl["pw"], r * pl["sy"] + pl["ph"]) for r, c in pl["need"]])
         assert sum(Polygon(x["cut"]).buffer(0).difference(cover).area for x in pl["placed"]) < 1e-6
+
+
+def test_fabric_presets_fill_in_but_never_override():
+    import argparse
+    from flatee.cli import _params
+    from flatee.params import FABRICS
+    woven = _params(argparse.Namespace(fabric="woven"))
+    assert woven.max_stretch == FABRICS["woven"]["max_stretch"] < Params().max_stretch
+    assert woven.seam_allowance_mm == 10.0
+    assert _params(argparse.Namespace(fabric="woven", max_stretch=1.3)).max_stretch == 1.3
+    paper = _params(argparse.Namespace(fabric="paper"))
+    assert paper.mode == "glue" and paper.max_stretch < woven.max_stretch
+    with pytest.raises(SystemExit):
+        _params(argparse.Namespace(fabric="silk"))
+
+
+def test_stricter_fabric_needs_at_least_as_many_panels(demo_dir):
+    loose, _ = _pattern(demo_dir, max_stretch=1.25)
+    strict, p = _pattern(demo_dir, max_stretch=1.08)
+    assert len(strict["panels"]) >= len(loose["panels"])
+    assert validate(strict, p) == []
+    assert strict["meta"]["stats"]["max_stretch_p95"] <= 1.08
+
+
+def test_dxf_export_round_trips(demo_dir, tmp_path):
+    ezdxf = pytest.importorskip("ezdxf")
+    from flatee.dxf import write_dxf
+    pat, _ = _pattern(demo_dir)
+    write_dxf(pat, tmp_path / "p.dxf")
+    doc = ezdxf.readfile(tmp_path / "p.dxf")
+    msp = doc.modelspace()
+    cut = [e for e in msp if e.dxf.layer == "CUT"]
+    assert len(cut) == len(pat["panels"]) and all(e.closed for e in cut)
+    assert {"CUT", "STITCH", "GRAIN", "NOTCH", "TEXT", "TAB"} <= {l.dxf.name for l in doc.layers}
+    assert doc.units == ezdxf.units.MM and not doc.audit().errors
+    top = max(pt[1] for e in cut for pt in e.get_points("xy"))
+    assert 0 < top <= pat["sheet"]["height"] + 1e-6              # y flipped into CAD orientation
+
+
+def test_nesting_fits_width_without_overlap(demo_dir):
+    from shapely.geometry import Polygon
+    from shapely.affinity import translate
+    from flatee.nest import nest
+    pat, _ = _pattern(demo_dir)
+    res = nest(pat, 1500)
+    polys = [translate(Polygon(pn["cut"]).buffer(0), *res["offsets"][pn["id"]]) for pn in pat["panels"]]
+    for a in range(len(polys)):
+        assert polys[a].bounds[0] >= -1e-6 and polys[a].bounds[2] <= 1500 + 1e-6
+        assert polys[a].bounds[3] <= res["length"] + 1e-6
+        for b in range(a + 1, len(polys)):
+            assert polys[a].intersection(polys[b]).area < 1e-6
+    assert 0 < res["utilisation"] <= 1 and res["yards"] > 0
+    with pytest.raises(ValueError, match="too narrow"):
+        nest(pat, 100)
+
+
+def test_cli_dxf_and_nest_flags(demo_dir, tmp_path):
+    pytest.importorskip("ezdxf")
+    from flatee.cli import main
+    assert main(["run", str(demo_dir / "demo_torso.stl"), "-o", str(tmp_path), "--fabric", "woven", "--dxf", "--nest-width", "1400", "--svg", "none"]) == 0
+    for f in ("pattern.json", "pattern.dxf", "nested.dxf", "nest.svg"):
+        assert (tmp_path / f).exists()
+    meta = json.loads((tmp_path / "pattern.json").read_text())["meta"]
+    assert meta["nesting"]["fabric_width_mm"] == 1400 and meta["params"]["fabric"] == "woven"

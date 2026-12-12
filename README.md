@@ -50,6 +50,11 @@ Sizes are read from the model (after `--unit-scale`) and printed. Change them wi
 - **Notches** match across every seam: 1, 2 or 3 ticks identify the seam, and each part carries `S12->#7` labels (seam 12, joins part 7).
 - **Glue mode** `--mode glue --tab-width-mm 10`: tabs on one side of each seam instead of an allowance, labelled `glue S12`.
 
+### Fabric presets, DXF and nesting
+- `--fabric woven|knit|stretch|leather|paper` sets the stretch limit and the allowance for you (woven 1.08 and 10 mm, knit 1.25 and 6 mm, stretch 1.40, leather 1.06, paper 1.03 with glue tabs). Anything you pass explicitly wins, e.g. `--fabric woven --max-stretch 1.15`. A stricter material needs more panels.
+- `--dxf` writes `pattern.dxf` (millimetres, y up) with layers `CUT`, `STITCH`, `GRAIN`, `NOTCH`, `TEXT`, `TAB`. Needs `pip install "flatee[dxf]"`.
+- `--nest-width 1400` lays the parts on a roll of that width (grain along the length) and writes `nest.svg` (and `nested.dxf` with `--dxf`) plus the length needed in metres and yards, one of each part. It is a simple shelf layout, so treat the length as an upper bound: a hand-made marker usually packs tighter.
+
 ### SVG and PDF
 - `--svg sheet|parts|both|none`: the whole sheet at 1:1 (with a 100 mm check bar and a 50 x 30 mm box) or one SVG per part.
 - `--pdf --paper A4|A3|A2|letter|WxH --orientation auto --overlap-mm 10 --margin-mm 10`: page 1 is the **overview map**

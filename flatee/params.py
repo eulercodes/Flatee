@@ -1,6 +1,17 @@
 from dataclasses import dataclass, asdict, fields
 
 
+# Presets only fill in options the user did not set explicitly. max_stretch is the largest allowed local
+# length change after flattening (1.05 = 5 %), seam_allowance_mm and mode are the finishing defaults.
+FABRICS = {
+    "woven": dict(max_stretch=1.08, seam_allowance_mm=10.0),
+    "knit": dict(max_stretch=1.25, seam_allowance_mm=6.0),
+    "stretch": dict(max_stretch=1.40, seam_allowance_mm=6.0),
+    "leather": dict(max_stretch=1.06, seam_allowance_mm=6.0),
+    "paper": dict(max_stretch=1.03, mode="glue", tab_width_mm=10.0),
+}
+
+
 @dataclass
 class Params:
     """All tunables. Lengths are millimetres."""
@@ -23,6 +34,7 @@ class Params:
     min_size_mm: float = 30.0      # a panel narrower than this must join a neighbour
     max_stretch: float = 1.25      # p95 per-triangle stretch allowed after flattening
     max_iter: int = 12
+    fabric: str = ""               # preset: woven, knit, stretch, leather or paper (sets stretch limit, allowance, mode)
     # --- finishing ---
     mode: str = "sew"              # sew (seam allowance) or glue (tabs)
     seam_allowance_mm: float = 6.0 # sew mode: allowance added around every piece

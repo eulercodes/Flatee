@@ -8,7 +8,7 @@ from . import __version__
 from .export import write_heatmap, write_json
 from .finish import finish_pattern, pattern_sizes, rescale
 from .panels import apply_ops, refine
-from .params import Params
+from .params import FABRICS, Params
 from .pipeline import analysis, auto_segment, build_pattern, load_state, prepare, save_state, settle
 from .prep import load_mesh
 from .sheet import write_parts_svg, write_sheet_svg
@@ -38,10 +38,19 @@ def _add_export_args(ap):
     g.add_argument("--margin-mm", type=float, default=10.0, dest="page_margin")
     g.add_argument("--overlap-mm", type=float, default=10.0, dest="overlap")
     g.add_argument("--pack", choices=["auto", "keep"], default="auto", help="auto: re-pack parts to need the fewest pages; keep: use the pattern.json sheet")
+    g.add_argument("--dxf", action="store_true", help="also write pattern.dxf (layers CUT, STITCH, GRAIN, NOTCH, TEXT, TAB; mm, y up)")
+    g.add_argument("--nest-width", type=float, default=None, metavar="MM", help="nest the parts on a fabric roll of this width: writes nest.svg and reports the length needed")
+    g.add_argument("--nest-gap-mm", type=float, default=6.0, dest="nest_gap")
 
 
 def _params(a, base=None):
     d = (base or Params()).to_dict()
+    fabric = getattr(a, "fabric", None) or d.get("fabric") or ""
+    if fabric:
+        if fabric not in FABRICS:
+            sys.exit(f"unknown fabric {fabric!r}; choose one of {', '.join(sorted(FABRICS))}")
+        d.update(FABRICS[fabric])               # preset first, explicit options below win
+        d["fabric"] = fabric
     for f in fields(Params):
         v = getattr(a, f.name, None)
         if v is not None:
@@ -51,7 +60,27 @@ def _params(a, base=None):
 
 def _emit(out, pat, a, log=print):
     out.mkdir(parents=True, exist_ok=True)
+    res = None
+    if getattr(a, "nest_width", None):
+        from .nest import nest, write_nest_svg
+        try:
+            res = nest(pat, a.nest_width, a.nest_gap)
+        except ValueError as e:
+            sys.exit(f"error: {e}")
+        pat["meta"]["nesting"] = dict(fabric_width_mm=res["width"], length_mm=round(res["length"], 1),
+                                      utilisation=round(res["utilisation"], 3), yards=round(res["yards"], 2))
     write_json(pat, out / "pattern.json")
+    if res:
+        write_nest_svg(pat, res, out / "nest.svg")
+        log(f"nesting: fabric {res['width']:.0f} mm wide needs {res['metres']:.2f} m ({res['yards']:.2f} yd), {res['utilisation']:.0%} of it used (one of each part)")
+    if getattr(a, "dxf", False):
+        from .dxf import write_dxf
+        try:
+            write_dxf(pat, out / "pattern.dxf")
+            if res:
+                write_dxf(pat, out / "nested.dxf", dict(height=res["length"], offsets=res["offsets"]))
+        except RuntimeError as e:
+            sys.exit(f"error: {e}")
     if a.svg in ("sheet", "both"):
         write_sheet_svg(pat, out / "pattern.svg")
     if a.svg in ("parts", "both"):
@@ -105,6 +134,7 @@ def main(argv=None):
     ex.add_argument("pattern"); ex.add_argument("-o", "--out", default=None)
     ex.add_argument("--scale", type=float, dest="scale_f", help="uniform scale factor for the whole pattern")
     ex.add_argument("--height", type=float, dest="h"); ex.add_argument("--width", type=float, dest="w"); ex.add_argument("--length", type=float, dest="l")
+    ex.add_argument("--fabric", choices=sorted(FABRICS), help="preset for seam allowance and mode")
     ex.add_argument("--mode", choices=["sew", "glue"]); ex.add_argument("--seam-allowance-mm", type=float, dest="sa")
     ex.add_argument("--tab-width-mm", type=float, dest="tab"); ex.add_argument("--grain-axis", choices=["x", "y"], dest="gaxis")
     ex.add_argument("--notch-spacing-mm", type=float, dest="nspace")
@@ -153,9 +183,10 @@ def main(argv=None):
         pat = json.loads(Path(a.pattern).read_text())
         fin = pat["meta"].get("finish", {})
         p = Params.from_dict(pat["meta"].get("params"))
-        p.mode = a.mode or fin.get("mode", "sew")
-        p.seam_allowance_mm = a.sa if a.sa is not None else (fin.get("seam_allowance_mm") or Params().seam_allowance_mm if p.mode == "sew" else p.seam_allowance_mm)
-        if a.tab: p.tab_width_mm = a.tab
+        preset = FABRICS.get(a.fabric, {}) if a.fabric else {}
+        p.mode = a.mode or preset.get("mode") or fin.get("mode", "sew")
+        p.seam_allowance_mm = a.sa if a.sa is not None else (preset.get("seam_allowance_mm") or (fin.get("seam_allowance_mm") or Params().seam_allowance_mm if p.mode == "sew" else p.seam_allowance_mm))
+        if a.tab or preset.get("tab_width_mm"): p.tab_width_mm = a.tab or preset["tab_width_mm"]
         p.grain_axis = a.gaxis or fin.get("grain_axis", "y")
         p.grain_from = fin.get("grain_from", "up")
         p.notch_spacing_mm = a.nspace or fin.get("notch_spacing_mm", 100.0)
