@@ -26,15 +26,31 @@ def relabel(labels, pairs):
     return lab
 
 
-def grow(F, defect, nverts, budget, V=None):
+def crease_mask(V, F, pairs, crease_deg):
+    """True for face pairs whose dihedral angle exceeds crease_deg (hard edges such as rims and plate borders)."""
+    if not crease_deg or crease_deg <= 0:
+        return np.zeros(len(pairs), bool)
+    P = V[F]
+    n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    cosang = (n[pairs[:, 0]] * n[pairs[:, 1]]).sum(1)
+    return cosang < np.cos(np.radians(crease_deg))
+
+
+def grow(F, defect, nverts, budget, V=None, crease_deg=0.0):
     """Seed at the flattest faces and grow breadth-first (compact blobs) while the absorbed
     |angle defect| stays under budget. Flat zones therefore become one big panel."""
-    pairs, _ = face_adjacency(F)
+    pairs, edges = face_adjacency(F)
+    hard = crease_mask(V, F, pairs, crease_deg) if V is not None else np.zeros(len(pairs), bool)
+    defect = np.abs(defect).copy()
+    if hard.any():                           # curvature that sits on a crease is paid for by cutting there
+        defect[np.unique(edges[hard])] = 0.0
     deg = np.maximum(np.bincount(F.ravel(), minlength=nverts), 1)
-    cost = (np.abs(defect)[F] / deg[F]).sum(1)
+    cost = (defect[F] / deg[F]).sum(1)
     nb = [[] for _ in range(len(F))]
-    for a, b in pairs:
-        nb[a].append(b); nb[b].append(a)
+    for (a, b), h in zip(pairs, hard):
+        if not h:                            # growth never crosses a crease
+            nb[a].append(b); nb[b].append(a)
     lab = -np.ones(len(F), int)
     L = 0
     for s in np.argsort(cost, kind="stable"):
@@ -56,10 +72,10 @@ def grow(F, defect, nverts, budget, V=None):
                 if lab[n] < 0:
                     heapq.heappush(heap, (hop + 1, cost[n], n))
         L += 1
-    return smooth_labels(F, relabel(lab, pairs), pairs, V)
+    return smooth_labels(F, relabel(lab, pairs), pairs, V, hard=hard)
 
 
-def smooth_labels(F, labels, pairs, V=None, iters=40, alpha=0.7):
+def smooth_labels(F, labels, pairs, V=None, iters=40, alpha=0.7, hard=None):
     """Curve-shortening on panel borders: diffuse each panel's indicator over the dual graph
     (weighted by shared edge length) and re-assign every face to the strongest panel."""
     lab = relabel(labels, pairs)
@@ -72,6 +88,8 @@ def smooth_labels(F, labels, pairs, V=None, iters=40, alpha=0.7):
         w = np.linalg.norm(V[e[:, 0]] - V[e[:, 1]], axis=1)
     else:
         w = np.ones(len(pairs))
+    if hard is not None and hard.any():      # borders stay on creases
+        w = np.where(hard, 1e-6, w)
     A = sparse.coo_matrix((np.r_[w, w], (np.r_[pairs[:, 0], pairs[:, 1]], np.r_[pairs[:, 1], pairs[:, 0]])), shape=(nf, nf)).tocsr()
     D = sparse.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1e-12))
     Y = np.zeros((nf, nl))
@@ -301,8 +319,10 @@ def split_candidates(V, F, info, p):
     if info["disc"]:
         uvf = info["uv"][info["lf"]].mean(1)
         ax = pca_axes(uvf)
-        for a in ax[:2]:
-            for at in (0.35, 0.5, 0.65):
+        for deg in range(0, 180, 30):                       # six cut directions, five positions each
+            t = np.radians(deg)
+            a = np.cos(t) * ax[0] + np.sin(t) * ax[1]
+            for at in (0.3, 0.4, 0.5, 0.6, 0.7):
                 r = split_field(fids, uvf @ a, at)
                 if r:
                     cands.append(r)

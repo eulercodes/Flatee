@@ -177,7 +177,7 @@ let anim=0;$("play").onclick=()=>{cancelAnimationFrame(anim);const t0=performanc
 ["color","wire"].forEach(i=>$(i).onchange=paintColors);
 $("marks").onchange=draw2D;
 $("yup").onchange=()=>pat&&build(pat);
-function load(txt){try{const p=JSON.parse(txt);if(p.format!=="flatee.pattern")throw new Error("This is not a flatee.pattern file.");$("drop").classList.remove("on");$("yup").checked=p.meta.up==="y";build(p);setT(1)}catch(err){$("drop").textContent="Could not read that file: "+err.message;$("drop").classList.add("on")}}
+function load(txt){try{const p=JSON.parse(txt);if(p.format!=="flatee.pattern")throw new Error("This is not a flatee.pattern file.");if(p.version>1)console.warn("pattern format version "+p.version+" is newer than this viewer understands; some parts may be missing");$("drop").classList.remove("on");$("yup").checked=p.meta.up==="y";build(p);setT(1)}catch(err){$("drop").textContent="Could not read that file: "+err.message;$("drop").classList.add("on")}}
 $("file").onchange=e=>e.target.files[0]&&e.target.files[0].text().then(load);
 addEventListener("dragover",e=>e.preventDefault());
 addEventListener("drop",e=>{e.preventDefault();e.dataTransfer.files[0]&&e.dataTransfer.files[0].text().then(load)});

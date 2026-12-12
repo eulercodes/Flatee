@@ -202,3 +202,43 @@ def test_corner_cap_guarantees_at_most_four_sides():
     capped, _, flag = find_corners(pts, loop, 40.0, max_corners=4)
     assert len(free) == 5 and not capped_free
     assert len(capped) == 4 and flag
+
+
+def test_changelog_matches_version():
+    import re
+    from flatee import __version__
+    first = re.search(r"^## (\d+\.\d+\.\d+)", (ROOT / "CHANGELOG.md").read_text(), re.M).group(1)
+    assert first == __version__
+
+
+def test_crease_cutting_cylinder_is_clean():
+    cyl = trimesh.creation.cylinder(radius=120, height=500, sections=96)
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        cyl.export(Path(d) / "c.stl")
+        p = Params()
+        st = prepare(Path(d) / "c.stl", p, log=lambda *_: None)
+        pat = build_pattern(st, auto_segment(st, p), p, "cyl")
+    assert validate(pat, p) == []
+    assert len(pat["panels"]) <= 8
+    off = Params(crease_deg=0.0)
+    with tempfile.TemporaryDirectory() as d:
+        cyl.export(Path(d) / "c.stl")
+        st = prepare(Path(d) / "c.stl", off, log=lambda *_: None)
+        pat0 = build_pattern(st, auto_segment(st, off), off, "cyl")
+    assert len(pat["panels"]) < len(pat0["panels"])
+
+
+def test_regularize_improves_triangles_without_folding():
+    from flatee.prep import regularize
+    s = trimesh.creation.icosphere(subdivisions=3, radius=100)
+    V = np.asarray(s.vertices) + np.random.default_rng(1).normal(0, 1.5, (len(s.vertices), 3))
+    F = np.asarray(s.faces)
+
+    def inward(V_, F_):
+        n = np.cross(V_[F_][:, 1] - V_[F_][:, 0], V_[F_][:, 2] - V_[F_][:, 0])
+        return int(((n * V_[F_].mean(1)).sum(1) <= 0).sum())
+    V2, F2, info = regularize(V, F, 3, 50.0)
+    assert info["quality_median"][1] >= info["quality_median"][0]
+    assert len(F2) == len(F)
+    assert inward(V2, F2) <= inward(V, F)                       # flips and smoothing never add folded triangles

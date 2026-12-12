@@ -8,12 +8,14 @@ class Params:
     unit_scale: float = 1.0        # multiply input coordinates to get mm
     work_faces: int = 20000        # intermediate resolution used for smoothing
     smooth_iters: int = 20         # Taubin passes that remove bumps far smaller than a panel
+    regularize_iters: int = 0      # experimental: rounds of edge flips + tangential smoothing of the cutting mesh (0 = off)
     target_faces: int = 3500       # decimation target (quadric: flat areas lose vertices first)
     ref_radius_mm: float = 100.0   # a sphere of this radius scores 1.0 on the curvature heatmap
     skin: str = "auto"             # auto | outer | all: keep only the outer skin of thick shells
     skin_rays: int = 16            # rays per face used to tell the outer skin from the lining
     small_part_frac: float = 0.005 # drop shells smaller than this fraction of the largest shell
     min_feature_mm: float = 30.0   # high-curvature clusters smaller than this (the minimum panel size) are smoothed flat
+    crease_deg: float = 50.0       # edges sharper than this are hard borders between panels (0 = off)
     curv_budget: float = 0.6       # radians of |angle defect| a panel may absorb while growing
     allowed_sides: tuple = (3, 4)  # panel side counts that are allowed
     corner_deg: float = 65.0       # turning angle that counts as a corner (softer bends are curved sides)

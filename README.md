@@ -74,7 +74,7 @@ Sizes are read from the model (after `--unit-scale`) and printed. Change them wi
 
 ## Parameters
 
-`--target-faces 3500 --ref-radius-mm 100 --min-size-mm 30 --max-stretch 1.25 --curv-budget 0.6 --corner-deg 65 --min-feature-mm 30`
+`--target-faces 3500 --ref-radius-mm 100 --min-size-mm 30 --max-stretch 1.25 --curv-budget 0.6 --corner-deg 65 --crease-deg 50 --min-feature-mm 30`
 (`flatee run --help` lists all.)
 
 Rough or scanned surfaces: raise `--smooth-iters` (e.g. 150) and lower `--ref-radius-mm` (e.g. 60). Set `--up y` for Y-up models so the viewer opens them upright.

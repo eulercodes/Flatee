@@ -1,0 +1,76 @@
+{
+ "flatee": "0.4.0",
+ "results": {
+  "torso_with_guts": {
+   "panels": 32,
+   "sides": {
+    "3": 1,
+    "4": 31
+   },
+   "violations": 0,
+   "max_stretch_p95": 1.0836,
+   "min_width_mm": 37.4,
+   "capped": 0,
+   "seconds": 1.7
+  },
+  "sphere_r300": {
+   "panels": 24,
+   "sides": {
+    "3": 8,
+    "4": 16
+   },
+   "violations": 0,
+   "max_stretch_p95": 1.0342,
+   "min_width_mm": 52.78,
+   "capped": 0,
+   "seconds": 1.2
+  },
+  "cylinder": {
+   "panels": 6,
+   "sides": {
+    "4": 6
+   },
+   "violations": 0,
+   "max_stretch_p95": 1.0,
+   "min_width_mm": 33.52,
+   "capped": 0,
+   "seconds": 0.2
+  },
+  "lumpy_sphere": {
+   "panels": 30,
+   "sides": {
+    "3": 9,
+    "4": 21
+   },
+   "violations": 0,
+   "max_stretch_p95": 1.085,
+   "min_width_mm": 57.88,
+   "capped": 0,
+   "seconds": 1.5
+  },
+  "lined_shell": {
+   "panels": 22,
+   "sides": {
+    "3": 8,
+    "4": 14
+   },
+   "violations": 0,
+   "max_stretch_p95": 1.0339,
+   "min_width_mm": 59.65,
+   "capped": 0,
+   "seconds": 1.5
+  },
+  "chest_scan": {
+   "panels": 67,
+   "sides": {
+    "3": 21,
+    "4": 46
+   },
+   "violations": 0,
+   "max_stretch_p95": 1.2432,
+   "min_width_mm": 30.09,
+   "capped": 0,
+   "seconds": 13.8
+  }
+ }
+}

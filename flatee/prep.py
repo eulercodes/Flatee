@@ -312,3 +312,105 @@ def apply_size(V, p, log=print):
     if not np.allclose(s, 1.0):
         log(f"size: {info['source_mm']} mm x scale {info['scale']} -> {info['final_mm']} mm")
     return V, info
+
+
+def triangle_quality(V, F):
+    """4*sqrt(3)*area / sum(edge^2): 1 = equilateral, 0 = sliver."""
+    P = V[F]
+    a = 0.5 * np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1)
+    l2 = sum(((P[:, i] - P[:, (i + 1) % 3]) ** 2).sum(1) for i in range(3))
+    return 4 * np.sqrt(3) * a / np.maximum(l2, 1e-18)
+
+
+def _angle_at(V, p, a, b):
+    u, w = V[a] - V[p], V[b] - V[p]
+    return np.arctan2(np.linalg.norm(np.cross(u, w)), u @ w)
+
+
+def flip_edges(V, F, crease_deg=50.0, passes=8):
+    """Delaunay edge flips on near-flat edges. Never flips across creases or creates folds or duplicate edges."""
+    F = F.copy()
+    cos_c = np.cos(np.radians(crease_deg)) if crease_deg else -2.0
+    total = 0
+    for _ in range(passes):
+        edge_faces = {}
+        for f, (a, b, c) in enumerate(F):
+            for u, v in ((a, b), (b, c), (c, a)):
+                edge_faces.setdefault((min(u, v), max(u, v)), []).append(f)
+        flipped = 0
+        touched = set()
+        for (a, b), fs in edge_faces.items():
+            if len(fs) != 2 or fs[0] in touched or fs[1] in touched:
+                continue
+            f1, f2 = fs
+            t1, t2 = F[f1].tolist(), F[f2].tolist()
+            c = [x for x in t1 if x not in (a, b)][0]
+            d = [x for x in t2 if x not in (a, b)][0]
+            if c == d or (min(c, d), max(c, d)) in edge_faces:
+                continue
+            if _angle_at(V, c, a, b) + _angle_at(V, d, a, b) <= np.pi + 1e-9:
+                continue
+            # orient so that f1 = (a, b, c) and f2 = (b, a, d) as directed in the faces
+            i = t1.index(a)
+            if t1[(i + 1) % 3] != b:
+                a, b = b, a
+            new1, new2 = (a, d, c), (d, b, c)
+            n_old = np.cross(V[F[f1][1]] - V[F[f1][0]], V[F[f1][2]] - V[F[f1][0]])
+            n_old /= max(np.linalg.norm(n_old), 1e-18)
+            ok = True
+            for tri in (new1, new2):
+                n = np.cross(V[tri[1]] - V[tri[0]], V[tri[2]] - V[tri[0]])
+                ln = np.linalg.norm(n)
+                if ln < 1e-12 or (n / ln) @ n_old < max(cos_c, 0.5):
+                    ok = False
+            if ok:
+                F[f1], F[f2] = new1, new2
+                touched.update((f1, f2))
+                flipped += 1
+        total += flipped
+        if not flipped:
+            break
+    return F, total
+
+
+def smooth_tangential(V, F, iters=5, crease_deg=50.0, step=0.5):
+    """Move interior vertices toward their neighbours' centroid, sideways only, so the surface keeps its shape."""
+    n = len(V)
+    A = _adjacency(F, n)
+    deg = np.maximum(np.asarray(A.sum(1)).ravel(), 1)
+    fixed = np.zeros(n, bool)
+    he = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+    u, cnt = np.unique(he, axis=0, return_counts=True)
+    fixed[u[cnt != 2].ravel()] = True                       # open boundary and non-manifold edges
+    from .panels import crease_mask, face_adjacency
+    pairs, edges = face_adjacency(F)
+    if crease_deg:
+        fixed[np.unique(edges[crease_mask(V, F, pairs, crease_deg)])] = True
+    V = V.copy()
+    for _ in range(iters):
+        P = V[F]
+        fn = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        vn = np.zeros_like(V)
+        for k in range(3):
+            np.add.at(vn, F[:, k], fn)
+        vn /= np.maximum(np.linalg.norm(vn, axis=1), 1e-18)[:, None]
+        d = (A @ V) / deg[:, None] - V
+        d -= (d * vn).sum(1)[:, None] * vn
+        d[fixed] = 0
+        V = V + step * d
+    return V
+
+
+def regularize(V, F, iters=3, crease_deg=50.0):
+    """Even out the cutting mesh: Delaunay flips + tangential smoothing, repeated. Returns V, F, info."""
+    if iters <= 0:
+        return V, F, {}
+    q0 = triangle_quality(V, F)
+    nflip = 0
+    for _ in range(iters):
+        F, k = flip_edges(V, F, crease_deg)
+        nflip += k
+        V = smooth_tangential(V, F, 3, crease_deg)
+    q1 = triangle_quality(V, F)
+    return V, F, dict(flips=nflip, quality_p10=[round(float(np.percentile(q0, 10)), 3), round(float(np.percentile(q1, 10)), 3)],
+                      quality_median=[round(float(np.median(q0)), 3), round(float(np.median(q1)), 3)])

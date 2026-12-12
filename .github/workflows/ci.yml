@@ -11,4 +11,5 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q
+      - run: python tools/benchmark.py --compare benchmarks/baseline.json --fail-on-regress
       - run: python examples/make_demo.py && flatee run examples/demo_torso.stl -o out --svg both --pdf && flatee validate out/pattern.json

@@ -8,11 +8,10 @@ import trimesh
 
 from . import __version__
 from .curvature import curvature
-from .panels import (analyze_panel, face_adjacency, relabel, dissolve_slivers, fill_holes, grow, merge_small, neighbours, repair_bad,
-                     refine, smooth_borders)
+from .panels import (analyze_panel, face_adjacency, relabel, dissolve_slivers, fill_holes, grow, neighbours, refine, smooth_borders)
 from .params import Params
 from .finish import finish_pattern
-from .prep import apply_size, clean_manifold, decimate, flatten_small_features, load_mesh, outer_skin, surface_only, taubin
+from .prep import apply_size, clean_manifold, regularize, decimate, flatten_small_features, load_mesh, outer_skin, surface_only, taubin
 
 
 def prepare(path, p: Params, log=print):
@@ -36,13 +35,17 @@ def prepare(path, p: Params, log=print):
         log(f"smoothed bumps ({p.smooth_iters} Taubin passes)")
     V, F = decimate(V, F, p.target_faces)
     V, F = clean_manifold(V, F)
+    V, F, rinfo = regularize(V, F, p.regularize_iters, p.crease_deg)
+    if rinfo:
+        log(f"regularized mesh: {rinfo['flips']} edge flips, triangle quality median {rinfo['quality_median'][0]} -> {rinfo['quality_median'][1]}, "
+            f"worst 10% {rinfo['quality_p10'][0]} -> {rinfo['quality_p10'][1]}")
     log(f"decimated to {len(F)} faces / {len(V)} vertices")
     score, defect = curvature(V, F, p.ref_radius_mm)
     return dict(V=V, F=F, score=score, defect=defect, prep=info, source=Path(path).name, size=size)
 
 
 def auto_segment(st, p: Params):
-    lab = grow(st["F"], st["defect"], len(st["V"]), p.curv_budget, st["V"])
+    lab = grow(st["F"], st["defect"], len(st["V"]), p.curv_budget, st["V"], p.crease_deg)
     labels = refine(st["V"], st["F"], fill_holes(st["V"], st["F"], lab), p)
     return settle(st, labels, p)
 
@@ -50,9 +53,7 @@ def auto_segment(st, p: Params):
 def settle(st, labels, p):
     """Smooth the cut lines, then re-check the rules on the smoothed geometry (smoothing can squeeze tiny panels)."""
     st["V"] = smooth_borders(st["V"], st["F"], labels)
-    labels = merge_small(st["V"], st["F"], labels, p)
-    labels = repair_bad(st["V"], st["F"], labels, p)
-    labels = merge_small(st["V"], st["F"], labels, p)
+    labels = refine(st["V"], st["F"], labels, p)           # splits and merges again on the smoothed geometry
     labels = dissolve_slivers(st["V"], st["F"], labels, p)
     return drop_slivers(st, labels, p)
 
