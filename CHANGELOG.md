@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+- darts (`--darts N`, on in the woven, leather and paper presets): a slit to the most curved vertex, sewn shut, to meet the stretch limit; recorded as a seam of the piece with itself (`kind: dart`) with notches and a `dart S#` label
+- viewer editor: select pieces, draw split lines, merge, and download a `plan.json` that `flatee apply` understands (new split op `line3d`: a straight line on the flattened piece, so it also works on tube pieces and darts)
+- viewer: colour pieces by distortion; `pattern.json` carries `face_stretch` per piece
+
 ## 0.6.0
 - fabric presets `--fabric woven|knit|stretch|leather|paper`: stretch limit, seam allowance and mode in one option; explicit options still win
 - DXF export (`--dxf`, optional extra `flatee[dxf]`) with layers CUT, STITCH, GRAIN, NOTCH, TEXT, TAB

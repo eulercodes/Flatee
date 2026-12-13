@@ -141,28 +141,19 @@ def boundary_loops(lf):
     return loops, ok, len(u)
 
 
-def annulus_cut(lv, lf, loops):
-    """Cut a tube-like patch (two boundary loops) open along the shortest path between the loops.
-
-    Returns (lv2, lf2, new_loop, selfseam) where the path vertices are duplicated and selfseam lists
-    (original index, copy index) pairs along the path, or None if the cut does not give a disc.
-    """
+def _graph(lv, lf):
     n = len(lv)
     he = np.vstack([lf[:, [0, 1]], lf[:, [1, 2]], lf[:, [2, 0]]])
     key = np.unique(np.sort(he, axis=1), axis=0)
     w = np.linalg.norm(lv[key[:, 0]] - lv[key[:, 1]], axis=1)
-    G = sparse.coo_matrix((np.r_[w, w], (np.r_[key[:, 0], key[:, 1]], np.r_[key[:, 1], key[:, 0]])), shape=(n, n)).tocsr()
-    A, B = np.array(loops[0]), np.array(loops[1])
-    dist, pred, _src = dijkstra(G, directed=False, indices=A, min_only=True, return_predecessors=True)
-    b = int(B[np.argmin(dist[B])])
-    if not np.isfinite(dist[b]):
-        return None
-    path = [b]
-    while pred[path[-1]] >= 0:
-        path.append(int(pred[path[-1]]))
-    path = path[::-1]
-    if len(path) < 2:
-        return None
+    return sparse.coo_matrix((np.r_[w, w], (np.r_[key[:, 0], key[:, 1]], np.r_[key[:, 1], key[:, 0]])), shape=(n, n)).tocsr()
+
+
+def cut_path(lv, lf, path, tip=False):
+    """Slit the patch along `path` (vertex indices). Every path vertex gets a copy for the faces on the right of the
+    path, except the last one when `tip` is set (a slit that ends inside the patch, i.e. a dart).
+    Returns (lv2, lf2, pairs) with pairs = [(vertex, copy)] in path order (copy == vertex for the tip), or None."""
+    n = len(lv)
     dirf = {}
     for f, (a_, b_, c_) in enumerate(lf):
         dirf[(int(a_), int(b_))] = f
@@ -176,6 +167,8 @@ def annulus_cut(lv, lf, loops):
     lf2 = lf.copy()
     dup = {}
     for k, v in enumerate(path):
+        if tip and k == len(path) - 1:
+            break
         starts = []
         if k > 0 and (v, path[k - 1]) in dirf:
             starts.append(dirf[(v, path[k - 1])])
@@ -198,13 +191,105 @@ def annulus_cut(lv, lf, loops):
         dup[v] = n + len(dup)
         for f in seen:
             lf2[f][lf2[f] == v] = dup[v]
-    lv2 = np.vstack([lv, lv[[v for v in dup]]])
+    lv2 = np.vstack([lv, lv[list(dup)]])
+    pairs = [(v, dup.get(v, v)) for v in path]
+    return lv2, lf2, pairs
+
+
+def annulus_cut(lv, lf, loops):
+    """Cut a tube-like patch (two boundary loops) open along the shortest path between the loops.
+    Returns (lv2, lf2, new_loop, pairs) or None if the cut does not give a disc."""
+    G = _graph(lv, lf)
+    A, B = np.array(loops[0]), np.array(loops[1])
+    dist, pred, _src = dijkstra(G, directed=False, indices=A, min_only=True, return_predecessors=True)
+    b = int(B[np.argmin(dist[B])])
+    if not np.isfinite(dist[b]):
+        return None
+    path = [b]
+    while pred[path[-1]] >= 0:
+        path.append(int(pred[path[-1]]))
+    path = path[::-1]
+    if len(path) < 2:
+        return None
+    res = cut_path(lv, lf, path)
+    if res is None:
+        return None
+    lv2, lf2, pairs = res
     loops2, ok, ne = boundary_loops(lf2)
-    used = np.unique(lf2)
-    chi = len(used) - ne + len(lf2)
+    chi = len(np.unique(lf2)) - ne + len(lf2)
     if not ok or len(loops2) != 1 or chi != 1:
         return None
-    return lv2, lf2, loops2[0], [(v, d) for v, d in dup.items()]
+    return lv2, lf2, loops2[0], pairs
+
+
+def vertex_defect(lv, lf):
+    """Angle defect (2 pi minus the angle sum) per vertex; boundary vertices get 0."""
+    n = len(lv)
+    P = lv[lf]
+    tot = np.zeros(n)
+    for k in range(3):
+        a, b = P[:, (k + 1) % 3] - P[:, k], P[:, (k + 2) % 3] - P[:, k]
+        ang = np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), (a * b).sum(1))
+        np.add.at(tot, lf[:, k], ang)
+    d = 2 * np.pi - tot
+    he = np.sort(np.vstack([lf[:, [0, 1]], lf[:, [1, 2]], lf[:, [2, 0]]]), axis=1)
+    u, cnt = np.unique(he, axis=0, return_counts=True)
+    d[np.unique(u[cnt == 1])] = 0.0
+    return d
+
+
+def add_darts(lv, lf, uv, loop, orig_boundary, blocked, p, area):
+    """Greedy darts: slit from the nearest original edge to the vertex that holds the most positive curvature,
+    re-flatten, keep while the stretch improves. Returns (lv, lf, uv, loop, pairs_list) for the darts added."""
+    cur = (lv, lf, uv, loop)
+    st = wpercentile(stretch(lv, lf, uv), tri_areas(lv, lf), 95)
+    slits, used_apex = [], []
+    blocked = set(blocked)
+    radius = 0.15 * np.sqrt(area)
+    for _ in range(p.darts):
+        if st <= p.max_stretch:
+            break
+        lv, lf, uv, loop = cur
+        d = vertex_defect(lv, lf)
+        d = _smooth_defect(lf, d, len(lv), 2)
+        d[list(blocked)] = 0.0
+        for a in used_apex:
+            d[np.linalg.norm(lv - lv[a], axis=1) < radius] = 0.0
+        d[np.array(loop)] = 0.0
+        apex = int(np.argmax(d))
+        if d[apex] <= 0:
+            break
+        G = _graph(lv, lf).tolil()
+        for v in blocked:
+            G[v, :] = 0
+            G[:, v] = 0
+        G = G.tocsr()
+        dist, pred = dijkstra(G, directed=False, indices=apex, return_predecessors=True)
+        targets = np.array([v for v in orig_boundary if v not in blocked and np.isfinite(dist[v])])
+        if not len(targets):
+            break
+        t = int(targets[np.argmin(dist[targets])])
+        path = [t]
+        while pred[path[-1]] >= 0 and path[-1] != apex:
+            path.append(int(pred[path[-1]]))
+        if path[-1] != apex or len(path) < 2:
+            break
+        res = cut_path(lv, lf, path, tip=True)
+        if res is None:
+            break
+        lv2, lf2, pairs = res
+        loops2, ok, ne = boundary_loops(lf2)
+        if not ok or len(loops2) != 1 or len(np.unique(lf2)) - ne + len(lf2) != 1:
+            break
+        uv2 = lscm(lv2, lf2, loops2[0])
+        st2 = wpercentile(stretch(lv2, lf2, uv2), tri_areas(lv2, lf2), 95)
+        if st2 > st * 0.98:
+            break
+        cur, st = (lv2, lf2, uv2, loops2[0]), st2
+        slits.append(pairs)
+        used_apex.append(apex)
+        blocked |= {v for v, _ in pairs} | {dd for _, dd in pairs}
+    return cur, slits
 
 
 # ---------- flattening ----------
@@ -344,16 +429,18 @@ def analyze_panel(V, F, fids, p, want_uv=True, cap=False):
     loops, manifold, ne = boundary_loops(lf)
     chi = len(used) - ne + len(lf)
     disc = manifold and len(loops) == 1 and chi == 1
-    selfseam, used_ext = [], used
+    slits, used_ext = [], used                  # slits: tube seams and darts, each {"pairs": [(vertex, copy)], "kind": ...}
+    orig_boundary = [v for lp in loops for v in lp]
     if not disc and manifold and len(loops) == 2 and chi == 0:
         cut = annulus_cut(lv, lf, loops)
         if cut:
-            lv, lf, loop_new, selfseam = cut
+            lv, lf, loop_new, pairs = cut
             loops, disc = [loop_new], True
-            used_ext = np.r_[used, used[[v for v, _ in selfseam]]]
+            slits.append(dict(pairs=pairs, kind="tube"))
+            used_ext = np.r_[used, used[[v for v, d in pairs if d != v]]]
     area = float(0.5 * np.linalg.norm(np.cross(lv[lf[:, 1]] - lv[lf[:, 0]], lv[lf[:, 2]] - lv[lf[:, 0]]), axis=1).sum())
-    info = dict(fids=fids, used=used, used_ext=used_ext, selfseam=selfseam, lf=lf, lv=lv, disc=bool(disc), area=area, uv=None, loop=None,
-                corners=[], synthetic=False, capped=False, k=0, st_p95=0.0, st_max=0.0, width=0.0)
+    info = dict(fids=fids, used=used, used_ext=used_ext, slits=slits, lf=lf, lv=lv, disc=bool(disc), area=area, uv=None, loop=None,
+                corners=[], synthetic=False, capped=False, k=0, st_p95=0.0, st_max=0.0, width=0.0, darts=0)
     if not disc:
         c = lv - lv.mean(0)
         sv = np.linalg.svd(c, compute_uv=True)
@@ -363,11 +450,30 @@ def analyze_panel(V, F, fids, p, want_uv=True, cap=False):
     loop = loops[0]
     uv = lscm(lv, lf, loop)
     st = stretch(lv, lf, uv)
+    if getattr(p, "darts", 0) > 0 and wpercentile(st, tri_areas(lv, lf)) > p.max_stretch:
+        blocked = {v for s_ in slits for v, d in s_["pairs"]} | {d for s_ in slits for v, d in s_["pairs"]}
+        (lv2, lf2, uv2, loop2), new = add_darts(lv, lf, uv, loop, orig_boundary, blocked, p, area)
+        if new:
+            for pairs in new:
+                slits.append(dict(pairs=pairs, kind="dart"))
+                used_ext = np.r_[used_ext, used_ext[[v for v, d in pairs if d != v]]]
+            lv, lf, uv, loop = lv2, lf2, uv2, loop2
+            st = stretch(lv, lf, uv)
+            info.update(lv=lv, lf=lf, used_ext=used_ext, darts=len(new))
     c = uv - uv.mean(0)
     ax = np.linalg.svd(c, full_matrices=False)[2]
     ext = np.ptp(c @ ax.T, axis=0)
-    corners, synth, capped = find_corners(uv, loop, p.corner_deg, max_corners=max(p.allowed_sides) if cap else None)
-    info.update(uv=uv, loop=loop, corners=corners, synthetic=synth, capped=capped, k=len(corners),
+    # corners are judged on the outline without dart slits, so a dart is not mistaken for corners
+    skip = set()
+    for s_ in slits:
+        if s_["kind"] == "dart":
+            ps = s_["pairs"]
+            skip |= {v for v, d in ps[1:]} | {d for v, d in ps[1:]}
+    reduced = [v for v in loop if v not in skip]
+    cs, synth, capped = find_corners(uv, reduced, p.corner_deg, max_corners=max(p.allowed_sides) if cap else None)
+    pos = {v: i for i, v in enumerate(loop)}
+    corners = sorted(pos[reduced[i]] for i in cs)
+    info.update(face_st=st, uv=uv, loop=loop, corners=corners, synthetic=synth, capped=capped, k=len(corners),
                 st_p95=wpercentile(st, tri_areas(lv, lf)), st_max=float(st.max()), width=float(ext.min()))
     return info
 
@@ -526,6 +632,36 @@ def merge_small(V, F, labels, p):
     return relabel(labels, pairs)
 
 
+def split_by_line3d(V, F, fids, line3d, p):
+    """Split a panel by the straight line through two surface points, measured on the flattened piece."""
+    info = analyze_panel(V, F, fids, p)
+    if not info["disc"] or info["uv"] is None:
+        return None
+    lv, lf, uv = info["lv"], info["lf"], info["uv"]
+    T = lv[lf]
+
+    def to_uv(pt):
+        pt = np.asarray(pt, float)
+        v0, v1, v2 = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0], pt - T[:, 0]
+        d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+        d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+        den = np.maximum(d00 * d11 - d01 * d01, 1e-18)
+        v = (d11 * d20 - d01 * d21) / den
+        w = (d00 * d21 - d01 * d20) / den
+        u = 1 - v - w
+        plane_d = np.linalg.norm(v2 - (v[:, None] * v0 + w[:, None] * v1), axis=1)
+        score = np.minimum(np.minimum(u, v), w) - 0.01 * plane_d
+        k = int(np.argmax(score))
+        return u[k] * uv[lf[k, 0]] + v[k] * uv[lf[k, 1]] + w[k] * uv[lf[k, 2]]
+    a, b = to_uv(line3d[0]), to_uv(line3d[1])
+    d = b - a
+    if np.linalg.norm(d) < 1e-9:
+        return None
+    cen = uv[lf].mean(1) - a
+    side = d[0] * cen[:, 1] - d[1] * cen[:, 0] > 0
+    return (fids[side], fids[~side]) if side.any() and (~side).any() else None
+
+
 def apply_ops(V, F, labels, ops, p):
     """Apply agent-decided edits (merge / split) to a face-label array."""
     pairs, _ = face_adjacency(F)
@@ -546,7 +682,9 @@ def apply_ops(V, F, labels, ops, p):
             at = float(op.get("at", 0.5))
             ax = op.get("axis", "major")
             cen = face_centroids(V, F, fids)
-            if isinstance(ax, str) and ax in ("major", "minor", "mid"):
+            if "line3d" in op:
+                vec = np.array([1.0, 0, 0])
+            elif isinstance(ax, str) and ax in ("major", "minor", "mid"):
                 A = pca_axes(cen)
                 vec = {"major": A[0], "mid": A[1], "minor": A[2]}[ax]
             elif isinstance(ax, str):
@@ -554,11 +692,14 @@ def apply_ops(V, F, labels, ops, p):
             else:
                 vec = np.asarray(ax, float)
                 vec = vec / max(np.linalg.norm(vec), 1e-12)
-            r = split_field(fids, cen @ vec, at)
+            if "line3d" in op:                                  # straight line drawn on the flat piece in the viewer
+                r = split_by_line3d(V, F, fids, op["line3d"], p)
+            else:
+                r = split_field(fids, cen @ vec, at)
             if not r:
                 log.append(f"skip split: panel {lab} cannot be split there"); continue
             labels[r[1]] = labels.max() + 1
-            log.append(f"split {lab} along {ax} at {at}")
+            log.append(f"split {lab} by drawn line" if "line3d" in op else f"split {lab} along {ax} at {at}")
         else:
             log.append(f"skip unknown op {kind!r}")
         labels = relabel(labels, pairs)

@@ -340,3 +340,61 @@ def test_cli_dxf_and_nest_flags(demo_dir, tmp_path):
         assert (tmp_path / f).exists()
     meta = json.loads((tmp_path / "pattern.json").read_text())["meta"]
     assert meta["nesting"]["fabric_width_mm"] == 1400 and meta["params"]["fabric"] == "woven"
+
+
+def test_darts_help_on_concentrated_curvature(tmp_path):
+    n = 64
+    xs = np.linspace(-150, 150, n)
+    X, Y = np.meshgrid(xs, xs)
+    V = np.c_[X.ravel(), Y.ravel(), 45 * np.exp(-(X ** 2 + Y ** 2) / (2 * 40 ** 2)).ravel()]
+    F = []
+    for i in range(n - 1):
+        for j in range(n - 1):
+            a = i * n + j
+            F += [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]
+    trimesh.Trimesh(V, np.array(F), process=False).export(tmp_path / "bump.stl")
+    res = {}
+    for darts in (0, 2):
+        p = Params(max_stretch=1.08, darts=darts)
+        st = prepare(tmp_path / "bump.stl", p, log=lambda *_: None)
+        pat = build_pattern(st, auto_segment(st, p), p, "bump")
+        assert validate(pat, p) == []
+        res[darts] = pat
+    assert len(res[2]["panels"]) <= len(res[0]["panels"])
+    darts_ = [s for s in res[2]["seams"] if s.get("kind") == "dart"]
+    assert darts_ and all(s["a"] == s["b"] for s in darts_)
+    pn = res[2]["panels"][darts_[0]["a"]]
+    assert any(n_["seam"] == darts_[0]["id"] for n_ in pn["notches"])            # the dart edges carry notches
+    assert any(l["text"].startswith("dart") for l in pn["labels"])
+
+
+def test_editor_plan_round_trip_through_node(demo_dir, tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    from flatee.panels import apply_ops, analyze_panel
+    p = Params()
+    st = prepare(demo_dir / "demo_torso.stl", p, log=lambda *_: None)
+    labels = auto_segment(st, p)
+    pat = build_pattern(st, labels, p, "demo")
+    (tmp_path / "p.json").write_text(json.dumps(pat))
+    out = json.loads(subprocess.run(["node", str(ROOT / "tests" / "editor_check.js"), str(tmp_path / "p.json")],
+                                    capture_output=True, text=True, check=True).stdout)
+    assert out["hit"] == out["panel"] or out["hit"] >= 0
+    assert set(out["plan"]) == {"ops"} and out["plan"]["ops"][0]["op"] == "split" and out["plan"]["ops"][1]["panels"] == [1, 3]
+    new, log = apply_ops(st["V"], st["F"], labels, [out["op"]], p)
+    assert "split" in log[0] and new.max() > labels.max()
+    # the faces ended up on the side of the drawn line that the viewer predicted
+    fids = np.where(labels == out["panel"])[0]
+    info = analyze_panel(st["V"], st["F"], fids, p)
+    pnl = pat["panels"][out["panel"]]
+    uv = np.array(pnl["uv"]).reshape(-1, 2)
+    used = {int(g): i for i, g in enumerate(info["used"])}
+    p0, p1 = np.array(out["p0"]), np.array(out["p1"])
+    d = (p1 - p0) / np.linalg.norm(p1 - p0)
+    cen2 = [uv[[used[int(v)] for v in st["F"][f]]].mean(0) - p0 for f in fids]
+    side_2d = np.array([d[0] * c[1] - d[1] * c[0] > 0 for c in cen2])
+    side_new = new[fids] == new[fids][0]
+    agree = max((side_2d == side_new).mean(), (side_2d != side_new).mean())
+    assert agree > 0.99

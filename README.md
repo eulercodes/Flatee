@@ -55,6 +55,19 @@ Sizes are read from the model (after `--unit-scale`) and printed. Change them wi
 - `--dxf` writes `pattern.dxf` (millimetres, y up) with layers `CUT`, `STITCH`, `GRAIN`, `NOTCH`, `TEXT`, `TAB`. Needs `pip install "flatee[dxf]"`.
 - `--nest-width 1400` lays the parts on a roll of that width (grain along the length) and writes `nest.svg` (and `nested.dxf` with `--dxf`) plus the length needed in metres and yards, one of each part. It is a simple shelf layout, so treat the length as an upper bound: a hand-made marker usually packs tighter.
 
+### Darts
+`--darts N` lets each panel use up to N darts (a slit from the nearest edge to the most curved point, sewn shut) to meet the stretch limit instead of being split. Darts help where the curvature is concentrated (a bust, a shoulder point); evenly curved surfaces such as a sphere still need more panels. The woven, leather and paper presets turn darts on. A dart is a seam of the piece with itself, labelled `dart S12`, with notches on both sides.
+
+### Viewer editor
+Open `viewer/index.html` (or the hosted viewer), load a `pattern.json`, tick **Edit pieces**:
+click a piece to select it (shift-click adds), drag across a selected piece to draw a split line, or press **Merge selected**.
+**Download plan.json** and apply it to the `state.npz` written next to that `pattern.json`:
+
+```bash
+flatee apply out/state.npz plan.json --autofix -o out/
+```
+The viewer can also colour the pieces by curvature or by **distortion** (stretch per triangle).
+
 ### SVG and PDF
 - `--svg sheet|parts|both|none`: the whole sheet at 1:1 (with a 100 mm check bar and a 50 x 30 mm box) or one SVG per part.
 - `--pdf --paper A4|A3|A2|letter|WxH --orientation auto --overlap-mm 10 --margin-mm 10`: page 1 is the **overview map**

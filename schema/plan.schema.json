@@ -4,13 +4,84 @@
   "title": "Flatee agent plan",
   "type": "object",
   "properties": {
-    "params": { "type": "object", "description": "Optional overrides of algorithm parameters, e.g. {\"min_size_mm\": 40}." },
+    "params": {
+      "type": "object",
+      "description": "Optional overrides of algorithm parameters, e.g. {\"min_size_mm\": 40}."
+    },
     "ops": {
       "type": "array",
       "items": {
         "oneOf": [
-          { "type": "object", "required": ["op", "panels"], "properties": { "op": { "const": "merge" }, "panels": { "type": "array", "items": { "type": "integer" }, "minItems": 2 } } },
-          { "type": "object", "required": ["op", "panel"], "properties": { "op": { "const": "split" }, "panel": { "type": "integer" }, "axis": { "description": "major | mid | minor | x | y | z | [x,y,z]. The cut plane is perpendicular to this axis.", "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }] }, "at": { "type": "number", "minimum": 0.05, "maximum": 0.95, "description": "Where along the panel's extent on that axis (0..1)." } } }
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "panels"
+            ],
+            "properties": {
+              "op": {
+                "const": "merge"
+              },
+              "panels": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 2
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "op",
+              "panel"
+            ],
+            "properties": {
+              "op": {
+                "const": "split"
+              },
+              "panel": {
+                "type": "integer"
+              },
+              "axis": {
+                "description": "major | mid | minor | x | y | z | [x,y,z]. The cut plane is perpendicular to this axis.",
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                ]
+              },
+              "at": {
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 0.95,
+                "description": "Where along the panel's extent on that axis (0..1)."
+              },
+              "line3d": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "description": "Two points on the 3D surface; the piece is split by the straight line through them on the flattened piece (written by the viewer editor)."
+              }
+            }
+          }
         ]
       }
     }

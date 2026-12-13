@@ -10,6 +10,7 @@
 | Grow | `panels.grow` | breadth-first regions from the flattest faces, each absorbing at most `curv_budget` radians of |angle defect|. Zero-curvature zones become one panel |
 | Smooth | `panels.smooth_labels` | diffusion of panel indicators so borders are clean curves |
 | Tubes | `panels.annulus_cut` | a piece with two boundary loops is cut along the shortest path between the loops (vertices duplicated for flattening only); the cut becomes a seam of the panel with itself |
+| Darts | `panels.add_darts` | greedy: slit from the nearest original edge to the vertex with the most positive smoothed angle defect, re-flatten, keep while stretch improves by 2%; corners are judged on the outline without the slit |
 | Minimise | `panels.minimize_panels` | greedy merging of neighbours, cheapest first, while the merged piece is a disc (or tube), has at most 4 corners and stretch within 95% of the limit |
 | Refine | `panels.refine` | fills holes, then splits any panel that is not a disc, has more than 4 corners or has p95 stretch > `max_stretch` (cheapest of several 2D/3D planar cuts) |
 | Merge | `panels.merge_small` | panels narrower than `min_size_mm` join the neighbour with the longest shared border |

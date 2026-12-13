@@ -26,6 +26,7 @@
           "uv": { "type": "array", "items": { "type": "number" }, "description": "Flat xy pairs, position on the cutting sheet (mm, y down, outside of fabric facing up)." },
           "faces": { "type": "array", "items": { "type": "integer" }, "description": "Flat triples of panel-local vertex indices." },
           "curvature": { "type": "array", "items": { "type": "number" }, "description": "Heatmap score 0..1 per vertex." },
+          "face_stretch": { "type": "array", "items": { "type": "number" }, "description": "Stretch of each triangle after flattening (1.0 = none)." },
           "outline": { "type": "array", "description": "Stitch line polygon [[x,y],...] in sheet mm." },
           "cut": { "type": "array", "description": "Cut line polygon (allowance or tabs included)." },
           "tabs": { "type": "array" }, "notches": { "type": "array" }, "labels": { "type": "array" },

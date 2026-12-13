@@ -130,7 +130,7 @@ def finish_pattern(pat, p: Params, log=print):
                 n = max(1, int(round(L / p.notch_spacing_mm)))
                 for k in range(n):
                     pt, tg = _along(pts, sv, L * (k + 0.5) / n)
-                    marks[side].append(dict(seam=s["id"], other=other, pt=pt, tg=tg, count=1 + s["id"] % 3,
+                    marks[side].append(dict(seam=s["id"], other=other, kind=s.get("kind", "seam"), pt=pt, tg=tg, count=1 + s["id"] % 3,
                                             label=(k == n // 2)))
     out_items = []
     for i, pn in enumerate(panels):
@@ -158,7 +158,8 @@ def finish_pattern(pat, p: Params, log=print):
                 q2 = q - nrm * depth if sa >= 4 else q + nrm * depth
                 notches.append(dict(seam=m["seam"], a=q.tolist(), b=q2.tolist()))
             if m["label"]:
-                labels.append(dict(text=f"S{m['seam']}\u2192#{m['other']}", at=(m["pt"] - nrm * 5.0).tolist(), size=2.8))
+                txt = f"dart S{m['seam']}" if m["kind"] == "dart" else f"S{m['seam']}\u2192#{m['other']}"
+                labels.append(dict(text=txt, at=(m["pt"] - nrm * 5.0).tolist(), size=2.8))
         rp = fin.representative_point() if not fin.is_empty else Point(0, 0)
         # grain line: longest chord through the representative point along the grain direction
         d = target

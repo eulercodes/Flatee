@@ -42,7 +42,8 @@ inside the rules below. Never edit `pattern.json` by hand.
 }
 ```
 
-   `merge` joins panels (they must touch). `split` cuts with a plane perpendicular to `axis`
+   `merge` joins panels (they must touch). A person can also draw splits in the viewer editor; those arrive as
+   `{"op":"split","panel":5,"line3d":[[x,y,z],[x,y,z]]}` (a straight line on the flat piece) and are applied the same way. `split` cuts with a plane perpendicular to `axis`
    (`major`, `mid`, `minor`, `x`, `y`, `z` or a vector) at fraction `at` of the panel's extent.
 5. Apply: `flatee apply work/state.npz plan.json -o work/` (add `--autofix` to let the tool repair
    leftover rule violations after your edits).
@@ -65,6 +66,7 @@ inside the rules below. Never edit `pattern.json` by hand.
 - For `too_many_corners` split across the narrowest part. For `stretch_too_high` split along the
   direction of strongest curvature. For `not_a_disc` split with `axis` = `minor` first.
 - Panels under 30 mm wide: merge into the neighbour with the longest shared border.
+- For a bump of concentrated curvature (bust, shoulder point) try `--darts 2` before adding panels.
 - Do not change the rules to make a model pass. Only raise `max_stretch` if the user asks, and say so.
 
 ## Finishing rules

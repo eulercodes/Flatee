@@ -4,11 +4,11 @@ from dataclasses import dataclass, asdict, fields
 # Presets only fill in options the user did not set explicitly. max_stretch is the largest allowed local
 # length change after flattening (1.05 = 5 %), seam_allowance_mm and mode are the finishing defaults.
 FABRICS = {
-    "woven": dict(max_stretch=1.08, seam_allowance_mm=10.0),
+    "woven": dict(max_stretch=1.08, seam_allowance_mm=10.0, darts=3),
     "knit": dict(max_stretch=1.25, seam_allowance_mm=6.0),
     "stretch": dict(max_stretch=1.40, seam_allowance_mm=6.0),
-    "leather": dict(max_stretch=1.06, seam_allowance_mm=6.0),
-    "paper": dict(max_stretch=1.03, mode="glue", tab_width_mm=10.0),
+    "leather": dict(max_stretch=1.06, seam_allowance_mm=6.0, darts=3),
+    "paper": dict(max_stretch=1.03, mode="glue", tab_width_mm=10.0, darts=2),
 }
 
 
@@ -27,6 +27,7 @@ class Params:
     small_part_frac: float = 0.005 # drop shells smaller than this fraction of the largest shell
     min_feature_mm: float = 30.0   # high-curvature clusters smaller than this (the minimum panel size) are smoothed flat
     crease_deg: float = 50.0       # edges sharper than this are hard borders between panels (0 = off)
+    darts: int = 0                 # darts allowed per panel to meet the stretch limit (slit to the most curved vertex)
     minimize: bool = True          # merge neighbouring panels while every rule still holds (fewer panels)
     curv_budget: float = 0.6       # radians of |angle defect| a panel may absorb while growing
     allowed_sides: tuple = (3, 4)  # panel side counts that are allowed

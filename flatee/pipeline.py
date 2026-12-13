@@ -133,6 +133,7 @@ def build_pattern(st, labels, p: Params, name="model"):
             uv=np.round(uv, 3).ravel().tolist(),
             faces=i["lf"].ravel().tolist(),
             curvature=np.round(score[i["used_ext"]], 3).tolist(),
+            face_stretch=np.round(i["face_st"], 2).tolist() if i.get("face_st") is not None else [],
             boundary=[int(x) for x in loop], corners=[int(x) for x in i["corners"]],
         ))
     seams = {}
@@ -146,11 +147,12 @@ def build_pattern(st, labels, p: Params, name="model"):
         rec = [int(np.searchsorted(ua, e[0])), int(np.searchsorted(ua, e[1])),
                int(np.searchsorted(ub, e[0])), int(np.searchsorted(ub, e[1]))]
         seams.setdefault((na, nb_), []).append(rec)
-    for n, l in enumerate(ids):                  # tube-like panels are cut open along one seam and join themselves
-        ss = infos[l]["selfseam"]
-        if ss:
-            seams.setdefault((n, n), []).extend([[ss[k][0], ss[k + 1][0], ss[k][1], ss[k + 1][1]] for k in range(len(ss) - 1)])
-    seam_list = [dict(a=a, b=b, edges=v, length_mm=0.0) for (a, b), v in sorted(seams.items())]
+    seam_list = [dict(a=a, b=b, edges=v, length_mm=0.0, kind="seam") for (a, b), v in sorted(seams.items())]
+    for n, l in enumerate(ids):                  # tubes and darts are cut open and join themselves
+        for sl in infos[l]["slits"]:
+            ss = sl["pairs"]
+            seam_list.append(dict(a=n, b=n, edges=[[ss[k][0], ss[k + 1][0], ss[k][1], ss[k + 1][1]] for k in range(len(ss) - 1)],
+                                  length_mm=0.0, kind="closing" if sl["kind"] == "tube" else "dart"))
     # real seam lengths
     for s_ in seam_list:
         pa = np.array(panels[s_["a"]]["positions3d"]).reshape(-1, 3)

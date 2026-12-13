@@ -34,6 +34,8 @@ aside h2{font:600 13px system-ui;margin:0 0 6px}
 #list li:hover,#list li.on{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 #list i{width:11px;height:11px;border-radius:3px;flex:none}
 #list span{color:var(--muted);margin-left:auto}
+#editor{margin-top:14px;font-size:13px}#editor ul{list-style:none;margin:8px 0;padding:0}#editor li{display:flex;gap:6px;align-items:center;padding:2px 0}#editor li button{margin-left:auto;padding:0 7px}#editor code{font-size:11px;word-break:break-all}.hint{color:var(--muted)}
+select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
 footer{display:flex;gap:16px;align-items:center;padding:10px 16px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
 #t{flex:1;min-width:160px;accent-color:var(--thread)}
 footer output{width:54px;text-align:right;font-variant-numeric:tabular-nums}
@@ -54,17 +56,25 @@ footer output{width:54px;text-align:right;font-variant-numeric:tabular-nums}
   <div class="pane"><canvas id="flat" aria-label="Flat 2D pattern pieces"></canvas><div class="tag">Flat pieces · scroll to zoom, drag to pan</div></div>
   <div class="pane"><canvas id="gl" aria-label="3D assembled shape"></canvas><div class="tag">3D · drag to orbit</div>
     <div id="drop">Drop a pattern.json here, or use Open pattern.json.</div></div>
-  <aside><h2>Pieces</h2><p id="stats">No pattern loaded.</p><ul id="list"></ul></aside>
+  <aside><h2>Pieces</h2><p id="stats">No pattern loaded.</p><ul id="list"></ul>
+    <div id="editor" hidden><h2>Edits</h2>
+      <p id="hint">Click a piece to select (shift-click adds). Drag across a selected piece to draw a split line.</p>
+      <button id="merge">Merge selected</button> <button id="dl">Download plan.json</button>
+      <ul id="ops"></ul>
+      <p class="hint">Apply with:<br><code>flatee apply state.npz plan.json --autofix -o out/</code><br>Use the state.npz written next to this pattern.json.</p>
+    </div></aside>
 </main>
 <footer>
   <button id="play" aria-label="Play assembly">Assemble</button>
   <input id="t" type="range" min="0" max="1000" value="1000" aria-label="Assembly: flat to 3D">
   <output id="tv">100%</output>
-  <label class="opt"><input id="color" type="checkbox"> Curvature colours</label>
+  <label class="opt">Colour <select id="mode"><option value="panel">pieces</option><option value="curv">curvature</option><option value="stretch">distortion</option></select></label>
   <label class="opt"><input id="wire" type="checkbox"> Wireframe</label>
+  <label class="opt"><input id="edit" type="checkbox"> Edit pieces</label>
   <label class="opt"><input id="marks" type="checkbox" checked> Cut line, grain, notches</label>
   <label class="opt"><input id="yup" type="checkbox"> Y-up model</label>
 </footer>
+<script src="editor.js"></script>
 <script src="vendor/three.min.js"></script>
 <script src="vendor/OrbitControls.js"></script>
 <script>
@@ -127,10 +137,14 @@ function build(p){
     li.onmouseenter=()=>{hover=pn.id;li.classList.add("on");paintColors();draw2D()};li.onmouseleave=()=>{hover=-1;li.classList.remove("on");paintColors();draw2D()};ul.appendChild(li)});
   fit2D();draw2D();
 }
+function vertexStretch(m){
+  if(m.vs)return m.vs;const n=m.n,s=new Float32Array(n).fill(1),c=new Float32Array(n),F=m.pn.faces,fs=m.pn.face_stretch||[];
+  const acc=new Float32Array(n);for(let f=0;f<fs.length;f++)for(let k=0;k<3;k++){acc[F[f*3+k]]+=fs[f];c[F[f*3+k]]++}
+  for(let i=0;i<n;i++)if(c[i])s[i]=acc[i]/c[i];return m.vs=s}
 function paintColors(){
-  const cur=$("color").checked;
-  meshes.forEach(m=>{const a=m.mesh.geometry.attributes.color;for(let i=0;i<m.n;i++){
-    const col=cur?ramp(m.pn.curvature[i]):(()=>{const c=pal(m.pn.id);return[c.r,c.g,c.b]})();
+  const mode=$("mode").value;
+  meshes.forEach(m=>{const a=m.mesh.geometry.attributes.color;const vs=mode==="stretch"?vertexStretch(m):null;for(let i=0;i<m.n;i++){
+    const col=mode==="curv"?ramp(m.pn.curvature[i]):mode==="stretch"?FlateeEditor.stretchColor(vs[i],1,1.4):(()=>{const c=pal(m.pn.id);return[c.r,c.g,c.b]})();
     const k=hover===m.pn.id?1.25:1;a.array[i*3]=Math.min(1,col[0]*k);a.array[i*3+1]=Math.min(1,col[1]*k);a.array[i*3+2]=Math.min(1,col[2]*k)}a.needsUpdate=true;m.mesh.material.wireframe=$("wire").checked});
 }
 const ease=x=>x*x*(3-2*x);
@@ -153,6 +167,7 @@ function draw2D(){
   pat.panels.forEach(pn=>{const uv=pn.uv,b=pn.boundary;if(!b.length)return;
     cx.beginPath();b.forEach((i,k)=>k?cx.lineTo(uv[i*2],uv[i*2+1]):cx.moveTo(uv[i*2],uv[i*2+1]));cx.closePath();
     const c=pal(pn.id);cx.fillStyle="#"+c.getHexString();cx.globalAlpha=hover===pn.id?1:.85;cx.fill();cx.globalAlpha=1;
+    if($("mode").value==="stretch"&&pn.face_stretch&&pn.face_stretch.length){const F=pn.faces;for(let f=0;f<pn.face_stretch.length;f++){const col=FlateeEditor.stretchColor(pn.face_stretch[f],1,1.4).map(x=>Math.round(x*255));cx.beginPath();cx.moveTo(uv[F[f*3]*2],uv[F[f*3]*2+1]);cx.lineTo(uv[F[f*3+1]*2],uv[F[f*3+1]*2+1]);cx.lineTo(uv[F[f*3+2]*2],uv[F[f*3+2]*2+1]);cx.closePath();cx.fillStyle=`rgb(${col[0]},${col[1]},${col[2]})`;cx.fill()}}
     cx.strokeStyle=css("--ink");cx.lineWidth=(hover===pn.id?2.2:1)/V2.s;cx.stroke();
     if($("marks").checked){
       if(pn.cut&&pn.cut.length){cx.beginPath();pn.cut.forEach((q,k)=>k?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]));cx.closePath();cx.strokeStyle=css("--ink");cx.lineWidth=1.4/V2.s;cx.stroke()}
@@ -163,18 +178,53 @@ function draw2D(){
     cx.fillStyle=css("--thread");pn.corners.forEach(k=>{const i=b[k];cx.beginPath();cx.arc(uv[i*2],uv[i*2+1],3.2/V2.s,0,7);cx.fill()});
     let mx=0,my=0;b.forEach(i=>{mx+=uv[i*2];my+=uv[i*2+1]});mx/=b.length;my/=b.length;if(pn.label_at){mx=pn.label_at[0];my=pn.label_at[1]}
     cx.fillStyle="#1d2433";cx.font=`${12/V2.s}px system-ui`;cx.textAlign="center";cx.fillText(pn.id,mx,my+4/V2.s)});
+  if($("edit").checked){
+    pat.panels.forEach(pn=>{if(selected.has(pn.id)&&pn.cut.length){cx.beginPath();pn.cut.forEach((q,k)=>k?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]));cx.closePath();cx.strokeStyle=css("--accent");cx.lineWidth=3.5/V2.s;cx.stroke()}});
+    cx.setLineDash([6/V2.s,4/V2.s]);cx.strokeStyle=css("--thread");cx.lineWidth=2/V2.s;
+    ops.filter(o=>o._line).forEach(o=>{cx.beginPath();cx.moveTo(o._line[0][0],o._line[0][1]);cx.lineTo(o._line[1][0],o._line[1][1]);cx.stroke()});
+    if(lineDrag){cx.beginPath();cx.moveTo(lineDrag.a[0],lineDrag.a[1]);cx.lineTo(lineDrag.b[0],lineDrag.b[1]);cx.stroke()}
+    cx.setLineDash([]);
+  }
 }
-let drag=null;
-fl.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY};fl.setPointerCapture(e.pointerId)};
-fl.onpointermove=e=>{if(!drag)return;const d=devicePixelRatio;V2.x+=(e.clientX-drag.x)*d;V2.y+=(e.clientY-drag.y)*d;drag={x:e.clientX,y:e.clientY};draw2D()};
-fl.onpointerup=()=>drag=null;
+let drag=null,lineDrag=null;const selected=new Set(),ops=[];
+const toSheet=e=>{const d=devicePixelRatio,r=fl.getBoundingClientRect();return[((e.clientX-r.left)*d-V2.x)/V2.s,((e.clientY-r.top)*d-V2.y)/V2.s]};
+fl.onpointerdown=e=>{
+  fl.setPointerCapture(e.pointerId);
+  if($("edit").checked&&pat){
+    const p=toSheet(e),hit=FlateeEditor.hitPanel(pat.panels,p[0],p[1]);
+    if(hit>=0){
+      if(e.shiftKey){selected.has(hit)?selected.delete(hit):selected.add(hit)}
+      else if(selected.size===1&&selected.has(hit)){lineDrag={panel:hit,a:p,b:p};draw2D();return}
+      else{selected.clear();selected.add(hit)}
+      refreshEditor();return}
+    selected.clear();refreshEditor();
+  }
+  drag={x:e.clientX,y:e.clientY}};
+fl.onpointermove=e=>{
+  if(lineDrag){lineDrag.b=toSheet(e);draw2D();return}
+  if(!drag)return;const d=devicePixelRatio;V2.x+=(e.clientX-drag.x)*d;V2.y+=(e.clientY-drag.y)*d;drag={x:e.clientX,y:e.clientY};draw2D()};
+fl.onpointerup=()=>{
+  if(lineDrag){const L=lineDrag;lineDrag=null;
+    if(Math.hypot(L.b[0]-L.a[0],L.b[1]-L.a[1])>10){
+      const panel=pat.panels[L.panel],l3=FlateeEditor.lineTo3D(panel,L.a,L.b);
+      if(l3){const op=FlateeEditor.opSplit(L.panel,l3);op._line=[L.a,L.b];ops.push(op)}}
+    refreshEditor();return}
+  drag=null};
+function refreshEditor(){
+  const ul=$("ops");ul.innerHTML="";
+  ops.forEach((o,i)=>{const li=document.createElement("li");li.textContent=o.op==="merge"?`merge #${o.panels.join(" + #")}`:`split #${o.panel} by the drawn line`;
+    const b=document.createElement("button");b.textContent="×";b.setAttribute("aria-label","remove edit");b.onclick=()=>{ops.splice(i,1);refreshEditor()};li.appendChild(b);ul.appendChild(li)});
+  $("merge").disabled=selected.size<2;$("dl").disabled=!ops.length;draw2D()}
+$("merge").onclick=()=>{if(selected.size>=2){ops.push(FlateeEditor.opMerge([...selected]));selected.clear();refreshEditor()}};
+$("dl").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([FlateeEditor.planJSON(ops)],{type:"application/json"}));a.download="plan.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$("edit").onchange=()=>{$("editor").hidden=!$("edit").checked;if(!$("edit").checked){selected.clear();lineDrag=null}refreshEditor()};
 fl.addEventListener("wheel",e=>{e.preventDefault();const d=devicePixelRatio,r=fl.getBoundingClientRect(),px=(e.clientX-r.left)*d,py=(e.clientY-r.top)*d,k=Math.exp(-e.deltaY*.0015);V2.x=px-(px-V2.x)*k;V2.y=py-(py-V2.y)*k;V2.s*=k;draw2D()},{passive:false});
 
 /* ---------- UI ---------- */
 function setT(v){t=v;$("t").value=Math.round(v*1000);$("tv").textContent=Math.round(v*100)+"%";pose()}
 $("t").oninput=e=>setT(e.target.value/1000);
 let anim=0;$("play").onclick=()=>{cancelAnimationFrame(anim);const t0=performance.now(),from=t>=.999?0:t;const step=now=>{const k=Math.min(1,(now-t0)/(3500*(1-from)));setT(from+(1-from)*k);if(k<1)anim=requestAnimationFrame(step)};anim=requestAnimationFrame(step)};
-["color","wire"].forEach(i=>$(i).onchange=paintColors);
+["mode","wire"].forEach(i=>$(i).onchange=()=>{paintColors();draw2D()});
 $("marks").onchange=draw2D;
 $("yup").onchange=()=>pat&&build(pat);
 function load(txt){try{const p=JSON.parse(txt);if(p.format!=="flatee.pattern")throw new Error("This is not a flatee.pattern file.");$("drop").classList.remove("on");$("yup").checked=p.meta.up==="y";build(p);setT(1)}catch(err){$("drop").textContent="Could not read that file: "+err.message;$("drop").classList.add("on")}}
