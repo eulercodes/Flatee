@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+- `flatee suggest`: tested fixes for problem panels. Every candidate split (six directions, five positions) and neighbour merge is applied for real and the pieces it creates are measured, so the agent picks from outcomes; candidates come as ready-to-use plan ops with a `resolves` flag and a score
+- `flatee preview`: an image of the current cut (pieces coloured by stretch, rule breakers outlined, ids and sizes) as SVG, plus PNG when cairosvg is installed
+- the agent skill uses both before writing a plan
+
 ## 0.7.2
 - test fix: the viewer-editor round-trip test compared faces through a vertex lookup that only knew one copy of the duplicated seam vertices on tube-like pieces, so it measured 98.9% instead of 100% on CI. It now compares the pattern's own faces and judges each resulting piece by its majority side. No change to the program itself
 

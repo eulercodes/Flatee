@@ -421,3 +421,33 @@ def test_editor_plan_round_trip_through_node(demo_dir, tmp_path):
         s = side_2d[lab_new == lab]
         agree += max(s.sum(), (~s).sum())
     assert agree / len(fids) > 0.97
+
+
+def test_suggest_candidates_are_real_and_reproducible(demo_dir):
+    from flatee.panels import analyze_panel, apply_ops
+    from flatee.suggest import suggest
+    p = Params()
+    st = prepare(demo_dir / "demo_torso.stl", p, log=lambda *_: None)
+    labels = auto_segment(st, p)
+    strict = Params(max_stretch=1.05)
+    rep = json.loads(json.dumps(suggest(st, labels, strict, top=2)))          # JSON round trip like the CLI file
+    assert rep["panels"] and all(x["issues"] for x in rep["panels"])
+    assert any(c["resolves"] for x in rep["panels"] for c in x["candidates"])     # at least one fix is complete
+    x = rep["panels"][0]
+    assert 1 <= len(x["candidates"]) <= 2 and x["candidates"] == sorted(x["candidates"], key=lambda c: c["score"])
+    for c in x["candidates"]:
+        new, _ = apply_ops(st["V"], st["F"], labels, [c["op"]], strict)
+        touched = sorted(set(new[labels == x["panel"]]) | set(new[np.isin(labels, c["op"].get("panels", []))]))
+        got = sorted((int((new == t).sum()), round(analyze_panel(st["V"], st["F"], np.where(new == t)[0], strict)["st_p95"], 3)) for t in touched)
+        want = sorted((r["faces"], r["stretch_p95"]) for r in c["result"])
+        assert got == want                                                       # what it promised is what happens
+
+
+def test_cli_suggest_and_preview(demo_dir, tmp_path):
+    from flatee.cli import main
+    assert main(["analyze", str(demo_dir / "demo_torso.stl"), "-o", str(tmp_path), "--svg", "none"]) == 0
+    assert main(["suggest", str(tmp_path / "state.npz"), "--max-stretch", "1.05", "--top", "2"]) == 0
+    sug = json.loads((tmp_path / "suggestions.json").read_text())
+    assert sug["rules"]["max_stretch"] == 1.05 and sug["panels"]
+    assert main(["preview", str(tmp_path / "state.npz")]) == 0
+    assert "<svg" in (tmp_path / "preview.svg").read_text()

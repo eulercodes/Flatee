@@ -88,7 +88,17 @@ The viewer can also colour the pieces by curvature or by **distortion** (stretch
 ## AI agent skill
 
 [`skills/flatee/SKILL.md`](skills/flatee/SKILL.md) lets an agent make the cutting decisions under the same rules:
-`flatee analyze` → agent writes `plan.json` (merge/split ops) → `flatee apply` → repeat until `violations.json` is empty.
+
+```bash
+flatee analyze model.stl -o work/          # cut it automatically, save state.npz and analysis.json
+flatee preview work/state.npz              # picture of the current cut (SVG, plus PNG with cairosvg) for the agent to look at
+flatee suggest work/state.npz              # tested fixes: every candidate split or merge is applied and measured
+# the agent picks candidates, writes plan.json (merge / split ops)
+flatee apply work/state.npz plan.json --autofix -o work/
+```
+`suggest` writes `suggestions.json`: for each problem panel the best few candidates with the pieces they would create
+(sides, width, stretch, remaining issues), whether they fully resolve the problem, and a score (lower is better).
+The op in each candidate can be copied into the plan unchanged.
 
 ## Parameters
 

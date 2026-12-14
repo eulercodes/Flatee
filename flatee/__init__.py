@@ -1,2 +1,2 @@
 """Flatee: turn 3D surfaces into flat 3- and 4-sided garment pattern pieces."""
-__version__ = "0.7.2"
+__version__ = "0.8.0"

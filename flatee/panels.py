@@ -524,7 +524,9 @@ def pca_axes(pts):
     return np.linalg.svd(pts - pts.mean(0), full_matrices=True)[2]
 
 
-def split_candidates(V, F, info, p):
+def split_candidates_ex(V, F, info, p):
+    """Candidate splits as (faces_a, faces_b, spec). spec is ("uv", unit_normal, threshold) for flattened pieces
+    (a straight line in the flat layout) or ("3d", unit_axis, fraction) for pieces that are not discs yet."""
     fids = info["fids"]
     cands = []
     if info["disc"]:
@@ -533,18 +535,23 @@ def split_candidates(V, F, info, p):
         for deg in range(0, 180, 30):                       # six cut directions, five positions each
             t = np.radians(deg)
             a = np.cos(t) * ax[0] + np.sin(t) * ax[1]
+            fld = uvf @ a
             for at in (0.3, 0.4, 0.5, 0.6, 0.7):
-                r = split_field(fids, uvf @ a, at)
+                r = split_field(fids, fld, at)
                 if r:
-                    cands.append(r)
+                    cands.append((r[0], r[1], ("uv", a, float(fld.min() + at * (fld.max() - fld.min())))))
     else:
         cen = face_centroids(V, F, fids)
         ax = pca_axes(cen)
         for a in (ax[1], ax[2], ax[0]):
             r = split_field(fids, cen @ a, 0.5)
             if r:
-                cands.append(r)
+                cands.append((r[0], r[1], ("3d", a, 0.5)))
     return cands
+
+
+def split_candidates(V, F, info, p):
+    return [(a, b) for a, b, _ in split_candidates_ex(V, F, info, p)]
 
 
 def _diag(V, F, fids):

@@ -126,6 +126,13 @@ def main(argv=None):
     ap2.add_argument("state"); ap2.add_argument("plan"); ap2.add_argument("-o", "--out", default=None)
     ap2.add_argument("--autofix", action="store_true", help="re-run rule enforcement after the plan")
     _add_export_args(ap2)
+    sg = sub.add_parser("suggest", help="tested fixes for problem panels: every candidate split/merge is applied and measured")
+    sg.add_argument("state"); sg.add_argument("-o", "--out", default=None)
+    sg.add_argument("--panel", type=int, action="append", help="only this panel (repeatable); default: all panels with issues")
+    sg.add_argument("--top", type=int, default=3, help="candidates kept per panel")
+    _add_param_args(sg)
+    pv = sub.add_parser("preview", help="draw the current cut as an image (SVG, plus PNG with cairosvg) for an agent to look at")
+    pv.add_argument("state"); pv.add_argument("-o", "--out", default=None)
     v = sub.add_parser("validate", help="check a pattern.json against the rules")
     v.add_argument("pattern"); v.add_argument("--min-size-mm", type=float); v.add_argument("--max-stretch", type=float)
     sz = sub.add_parser("size", help="read the 3D model size and preview a scale (nothing is written)")
@@ -160,6 +167,27 @@ def main(argv=None):
         labels = settle(st, labels, p)
         viol = _write_all(Path(a.out or Path(a.state).parent), st, labels, p, st.get("source") or "model", a)
         return 0 if not viol else 2
+    if a.cmd == "suggest":
+        from .suggest import suggest
+        st, labels, p0 = load_state(a.state)
+        p = _params(a, p0)
+        rep = suggest(st, labels, p, a.panel, a.top)
+        out = Path(a.out or Path(a.state).with_name("suggestions.json"))
+        out.write_text(json.dumps(rep, indent=1))
+        flagged = [x for x in rep["panels"] if x["issues"]]
+        print(f"{len(rep['panels'])} panel(s) examined, {len(flagged)} with issues -> {out}")
+        for x in rep["panels"]:
+            best = x["candidates"][0] if x["candidates"] else None
+            print(f"  panel {x['panel']}: {', '.join(x['issues']) or 'ok'}" + (f"; best: {best['op']['op']} (resolves={best['resolves']}, score {best['score']})" if best else ""))
+        return 0
+    if a.cmd == "preview":
+        from .preview import write_preview
+        st, labels, p = load_state(a.state)
+        pat = build_pattern(st, labels, p, st.get("source") or "model")
+        iss = {x["id"]: x["issues"] for x in analysis(st, labels, p)["panels"] if x["issues"]}
+        files = write_preview(pat, iss, p, Path(a.out or Path(a.state).with_name("preview")))
+        print("wrote", ", ".join(str(f) for f in files))
+        return 0
     if a.cmd == "validate":
         pat = json.loads(Path(a.pattern).read_text())
         p = Params.from_dict(pat.get("meta", {}).get("params"))

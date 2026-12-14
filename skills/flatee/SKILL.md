@@ -29,7 +29,11 @@ inside the rules below. Never edit `pattern.json` by hand.
 3. Read `work/analysis.json`. It lists every panel with `area_mm2`, `width_mm`, `sides`, `stretch_p95`,
    `mean_curvature`, `centroid`, `bbox_min/max`, `neighbours` (id: shared border length in mm) and `issues`.
    Also read `work/violations.json`.
-4. Decide on edits using the judgement guide below. Write `plan.json`:
+4. Look at `flatee preview work/state.npz` (pieces coloured by stretch, red outline = breaks a rule) and run
+   `flatee suggest work/state.npz`. For every problem panel it lists tested candidates: each one has been applied and
+   measured, so `result` is what you will really get (`resolves: true` means no issue is left in the new pieces; lower
+   `score` is better). Prefer a resolving candidate with the fewest panels; copy its `op` into the plan unchanged.
+   Decide the rest with the judgement guide below. Write `plan.json`:
 
 ```json
 {
