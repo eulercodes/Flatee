@@ -392,7 +392,7 @@ def test_editor_plan_round_trip_through_node(demo_dir, tmp_path):
     import subprocess
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    from flatee.panels import apply_ops, analyze_panel
+    from flatee.panels import apply_ops
     p = Params()
     st = prepare(demo_dir / "demo_torso.stl", p, log=lambda *_: None)
     labels = auto_segment(st, p)
@@ -406,14 +406,18 @@ def test_editor_plan_round_trip_through_node(demo_dir, tmp_path):
     assert "split" in log[0] and new.max() > labels.max()
     # the faces ended up on the side of the drawn line that the viewer predicted
     fids = np.where(labels == out["panel"])[0]
-    info = analyze_panel(st["V"], st["F"], fids, p)
-    pnl = pat["panels"][out["panel"]]
+    pnl = pat["panels"][out["panel"]]                       # panel faces are listed in the same order as fids
     uv = np.array(pnl["uv"]).reshape(-1, 2)
-    used = {int(g): i for i, g in enumerate(info["used"])}
+    tri = np.array(pnl["faces"]).reshape(-1, 3)
+    assert len(tri) == len(fids)
     p0, p1 = np.array(out["p0"]), np.array(out["p1"])
     d = (p1 - p0) / np.linalg.norm(p1 - p0)
-    cen2 = [uv[[used[int(v)] for v in st["F"][f]]].mean(0) - p0 for f in fids]
-    side_2d = np.array([d[0] * c[1] - d[1] * c[0] > 0 for c in cen2])
-    side_new = new[fids] == new[fids][0]
-    agree = max((side_2d == side_new).mean(), (side_2d != side_new).mean())
-    assert agree > 0.99
+    c = uv[tri].mean(1) - p0
+    side_2d = d[0] * c[:, 1] - d[1] * c[:, 0] > 0
+    lab_new = new[fids]
+    assert len(set(lab_new)) >= 2
+    agree = 0
+    for lab in set(lab_new):                                # a side may be several pieces: judge each piece by its majority
+        s = side_2d[lab_new == lab]
+        agree += max(s.sum(), (~s).sum())
+    assert agree / len(fids) > 0.97

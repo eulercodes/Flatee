@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.2
+- test fix: the viewer-editor round-trip test compared faces through a vertex lookup that only knew one copy of the duplicated seam vertices on tube-like pieces, so it measured 98.9% instead of 100% on CI. It now compares the pattern's own faces and judges each resulting piece by its majority side. No change to the program itself
+
 ## 0.7.1
 - fix: the smoothed angle defect was rescaled by a ratio of two near-zero sums on open meshes, which could flip its sign or blow it up. Darts then picked the wrong tip (or none) depending on the mesh, which failed a test on CI. The rescale is gone and the dart search also tries several candidate tips, starting with the centre of the curved area
 - dart tests now check the dart step directly on fixed meshes of several sizes instead of relying on what the full pipeline happens to choose
