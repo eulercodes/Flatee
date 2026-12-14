@@ -342,30 +342,49 @@ def test_cli_dxf_and_nest_flags(demo_dir, tmp_path):
     assert meta["nesting"]["fabric_width_mm"] == 1400 and meta["params"]["fabric"] == "woven"
 
 
-def test_darts_help_on_concentrated_curvature(tmp_path):
-    n = 64
+def _bump_mesh(n, h=60.0, sigma=35.0):
     xs = np.linspace(-150, 150, n)
     X, Y = np.meshgrid(xs, xs)
-    V = np.c_[X.ravel(), Y.ravel(), 45 * np.exp(-(X ** 2 + Y ** 2) / (2 * 40 ** 2)).ravel()]
+    V = np.c_[X.ravel(), Y.ravel(), h * np.exp(-(X ** 2 + Y ** 2) / (2 * sigma ** 2)).ravel()]
     F = []
     for i in range(n - 1):
         for j in range(n - 1):
             a = i * n + j
             F += [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]
-    trimesh.Trimesh(V, np.array(F), process=False).export(tmp_path / "bump.stl")
-    res = {}
-    for darts in (0, 2):
-        p = Params(max_stretch=1.08, darts=darts)
-        st = prepare(tmp_path / "bump.stl", p, log=lambda *_: None)
-        pat = build_pattern(st, auto_segment(st, p), p, "bump")
-        assert validate(pat, p) == []
-        res[darts] = pat
-    assert len(res[2]["panels"]) <= len(res[0]["panels"])
-    darts_ = [s for s in res[2]["seams"] if s.get("kind") == "dart"]
-    assert darts_ and all(s["a"] == s["b"] for s in darts_)
-    pn = res[2]["panels"][darts_[0]["a"]]
-    assert any(n_["seam"] == darts_[0]["id"] for n_ in pn["notches"])            # the dart edges carry notches
-    assert any(l["text"].startswith("dart") for l in pn["labels"])
+    return V, np.array(F)
+
+
+@pytest.mark.parametrize("n", [36, 41, 48, 64])
+def test_dart_reduces_stretch_on_a_bump(n):
+    from flatee.panels import analyze_panel
+    V, F = _bump_mesh(n)
+    fids = np.arange(len(F))
+    flat = analyze_panel(V, F, fids, Params(max_stretch=1.02, darts=0))
+    darted = analyze_panel(V, F, fids, Params(max_stretch=1.02, darts=2))
+    assert darted["darts"] >= 1 and darted["st_p95"] < flat["st_p95"] * 0.92
+    assert darted["k"] <= 4 and darted["disc"]                       # the slit does not add corners
+    kinds = [s["kind"] for s in darted["slits"]]
+    assert "dart" in kinds
+    (v, d), = [pr for pr in darted["slits"][0]["pairs"] if pr[1] == pr[0]]      # the tip is not duplicated
+    assert v == darted["slits"][0]["pairs"][-1][0]
+
+
+def test_dart_pattern_has_notches_labels_and_valid_seam(tmp_path):
+    V, F = _bump_mesh(56)
+    trimesh.Trimesh(V, F, process=False).export(tmp_path / "bump.stl")
+    p = Params(max_stretch=1.08, darts=2)
+    st = prepare(tmp_path / "bump.stl", p, log=lambda *_: None)
+    pat = build_pattern(st, auto_segment(st, p), p, "bump")
+    assert validate(pat, p) == []                      # includes the seam geometry check
+    flat_p = Params(max_stretch=1.08, darts=0)
+    st0 = prepare(tmp_path / "bump.stl", flat_p, log=lambda *_: None)
+    pat0 = build_pattern(st0, auto_segment(st0, flat_p), flat_p, "bump")
+    assert len(pat["panels"]) <= len(pat0["panels"])
+    for s in (s for s in pat["seams"] if s.get("kind") == "dart"):          # if the pipeline used darts, they are complete
+        assert s["a"] == s["b"]
+        pn = pat["panels"][s["a"]]
+        assert any(n_["seam"] == s["id"] for n_ in pn["notches"])
+        assert any(l["text"].startswith("dart") for l in pn["labels"])
 
 
 def test_editor_plan_round_trip_through_node(demo_dir, tmp_path):

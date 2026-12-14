@@ -37,7 +37,7 @@ def _smooth_defect(F, defect, n, rings=3):
     d = defect.astype(float)
     for _ in range(rings):
         d = P @ d
-    return d * (defect.sum() / d.sum()) if abs(d.sum()) > 1e-9 else d
+    return d
 
 
 def crease_mask(V, F, pairs, crease_deg):
@@ -256,36 +256,54 @@ def add_darts(lv, lf, uv, loop, orig_boundary, blocked, p, area):
         for a in used_apex:
             d[np.linalg.norm(lv - lv[a], axis=1) < radius] = 0.0
         d[np.array(loop)] = 0.0
-        apex = int(np.argmax(d))
-        if d[apex] <= 0:
+        order = []
+        top = int(np.argmax(d))
+        if d[top] > 0:                             # first candidate: centre of the curved cluster (robust to mesh pattern)
+            near = (d >= 0.5 * d[top]) & (np.linalg.norm(lv - lv[top], axis=1) < 2 * radius)
+            cen = (lv[near] * d[near][:, None]).sum(0) / d[near].sum()
+            pick = np.where(d > 0)[0]
+            order.append(int(pick[np.argmin(np.linalg.norm(lv[pick] - cen, axis=1))]))
+        for v in np.argsort(-d)[:200]:
+            if d[v] <= 0 or len(order) >= 6:
+                break
+            if all(np.linalg.norm(lv[v] - lv[o]) > 0.4 * radius for o in order):
+                order.append(int(v))
+        order = order[:6]
+        if not order:
             break
         G = _graph(lv, lf).tolil()
         for v in blocked:
             G[v, :] = 0
             G[:, v] = 0
         G = G.tocsr()
-        dist, pred = dijkstra(G, directed=False, indices=apex, return_predecessors=True)
-        targets = np.array([v for v in orig_boundary if v not in blocked and np.isfinite(dist[v])])
-        if not len(targets):
+        best = None
+        for apex in order:                         # try the most curved candidates, keep the best valid dart
+            dist, pred = dijkstra(G, directed=False, indices=apex, return_predecessors=True)
+            targets = np.array([v for v in orig_boundary if v not in blocked and np.isfinite(dist[v])])
+            if not len(targets):
+                continue
+            path = [int(targets[np.argmin(dist[targets])])]
+            while pred[path[-1]] >= 0 and path[-1] != apex:
+                path.append(int(pred[path[-1]]))
+            if path[-1] != apex or len(path) < 2:
+                continue
+            if np.linalg.norm(np.diff(lv[path], axis=0), axis=1).sum() < 15.0:      # a few-millimetre slit is not a dart
+                continue
+            res = cut_path(lv, lf, path, tip=True)
+            if res is None:
+                continue
+            lv2, lf2, pairs = res
+            loops2, ok, ne = boundary_loops(lf2)
+            if not ok or len(loops2) != 1 or len(np.unique(lf2)) - ne + len(lf2) != 1:
+                continue
+            uv2 = lscm(lv2, lf2, loops2[0])
+            st2 = wpercentile(stretch(lv2, lf2, uv2), tri_areas(lv2, lf2), 95)
+            if best is None or st2 < best[0]:
+                best = (st2, lv2, lf2, uv2, loops2[0], pairs, apex)
+        if best is None or best[0] > st * 0.98:
             break
-        t = int(targets[np.argmin(dist[targets])])
-        path = [t]
-        while pred[path[-1]] >= 0 and path[-1] != apex:
-            path.append(int(pred[path[-1]]))
-        if path[-1] != apex or len(path) < 2:
-            break
-        res = cut_path(lv, lf, path, tip=True)
-        if res is None:
-            break
-        lv2, lf2, pairs = res
-        loops2, ok, ne = boundary_loops(lf2)
-        if not ok or len(loops2) != 1 or len(np.unique(lf2)) - ne + len(lf2) != 1:
-            break
-        uv2 = lscm(lv2, lf2, loops2[0])
-        st2 = wpercentile(stretch(lv2, lf2, uv2), tri_areas(lv2, lf2), 95)
-        if st2 > st * 0.98:
-            break
-        cur, st = (lv2, lf2, uv2, loops2[0]), st2
+        st2, lv2, lf2, uv2, loop2, pairs, apex = best
+        cur, st = (lv2, lf2, uv2, loop2), st2
         slits.append(pairs)
         used_apex.append(apex)
         blocked |= {v for v, _ in pairs} | {dd for _, dd in pairs}

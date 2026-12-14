@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.1
+- fix: the smoothed angle defect was rescaled by a ratio of two near-zero sums on open meshes, which could flip its sign or blow it up. Darts then picked the wrong tip (or none) depending on the mesh, which failed a test on CI. The rescale is gone and the dart search also tries several candidate tips, starting with the centre of the curved area
+- dart tests now check the dart step directly on fixed meshes of several sizes instead of relying on what the full pipeline happens to choose
+
 ## 0.7.0
 - darts (`--darts N`, on in the woven, leather and paper presets): a slit to the most curved vertex, sewn shut, to meet the stretch limit; recorded as a seam of the piece with itself (`kind: dart`) with notches and a `dart S#` label
 - viewer editor: select pieces, draw split lines, merge, and download a `plan.json` that `flatee apply` understands (new split op `line3d`: a straight line on the flattened piece, so it also works on tube pieces and darts)

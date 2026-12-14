@@ -123,7 +123,7 @@ def finish_pattern(pat, p: Params, log=print):
                 sv = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c3, axis=0), axis=1))]
                 L = float(sv[-1])
                 pts = uv[path]
-                if L < 20:
+                if L < (8 if s.get("kind") == "dart" else 20):          # short darts still need marks
                     continue
                 if p.mode == "glue" and side == s["a"]:
                     tabs_src[side].append((s["id"], other, pts))
