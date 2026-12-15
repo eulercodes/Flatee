@@ -451,3 +451,23 @@ def test_cli_suggest_and_preview(demo_dir, tmp_path):
     assert sug["rules"]["max_stretch"] == 1.05 and sug["panels"]
     assert main(["preview", str(tmp_path / "state.npz")]) == 0
     assert "<svg" in (tmp_path / "preview.svg").read_text()
+
+
+def test_arap_lowers_stretch_without_folding():
+    from flatee.panels import (_folded, analyze_panel, arap_refine, boundary_loops, lscm, stretch, submesh,
+                               tri_areas, wpercentile)
+    s = trimesh.creation.icosphere(subdivisions=3, radius=300)
+    V, F = np.asarray(s.vertices), np.asarray(s.faces)
+    fids = np.where(V[F].mean(1)[:, 2] > 0)[0]                       # a hemisphere cannot be flattened without distortion
+    used, lf, lv = submesh(V, F, fids)
+    loop = boundary_loops(lf)[0][0]
+    uv0 = lscm(lv, lf, loop)
+    uv1 = arap_refine(lv, lf, uv0)
+    w = tri_areas(lv, lf)
+    before, after = wpercentile(stretch(lv, lf, uv0), w), wpercentile(stretch(lv, lf, uv1), w)
+    assert after < before * 0.97 and _folded(uv1, lf) <= _folded(uv0, lf) + 0.005
+    # the option reaches the pipeline: a piece just over the limit is rescued, "lscm" leaves it alone
+    lim = (before + after) / 2
+    a = analyze_panel(V, F, fids, Params(max_stretch=lim * 0.8 + 0.2 * before, flatten="arap"))
+    b = analyze_panel(V, F, fids, Params(max_stretch=lim * 0.8 + 0.2 * before, flatten="lscm"))
+    assert a["st_p95"] <= b["st_p95"] + 1e-9

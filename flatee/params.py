@@ -28,6 +28,7 @@ class Params:
     min_feature_mm: float = 30.0   # high-curvature clusters smaller than this (the minimum panel size) are smoothed flat
     crease_deg: float = 50.0       # edges sharper than this are hard borders between panels (0 = off)
     darts: int = 0                 # darts allowed per panel to meet the stretch limit (slit to the most curved vertex)
+    flatten: str = "arap"          # arap: refine over-limit pieces with as-rigid-as-possible; lscm: conformal only
     minimize: bool = True          # merge neighbouring panels while every rule still holds (fewer panels)
     curv_budget: float = 0.6       # radians of |angle defect| a panel may absorb while growing
     allowed_sides: tuple = (3, 4)  # panel side counts that are allowed

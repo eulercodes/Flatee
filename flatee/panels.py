@@ -5,7 +5,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.csgraph import connected_components
 from scipy.sparse.csgraph import dijkstra
-from scipy.sparse.linalg import lsqr, spsolve
+from scipy.sparse.linalg import lsqr, splu, spsolve
 
 
 # ---------- mesh helpers ----------
@@ -296,7 +296,7 @@ def add_darts(lv, lf, uv, loop, orig_boundary, blocked, p, area):
             loops2, ok, ne = boundary_loops(lf2)
             if not ok or len(loops2) != 1 or len(np.unique(lf2)) - ne + len(lf2) != 1:
                 continue
-            uv2 = lscm(lv2, lf2, loops2[0])
+            uv2 = flatten_patch(lv2, lf2, loops2[0], p)
             st2 = wpercentile(stretch(lv2, lf2, uv2), tri_areas(lv2, lf2), 95)
             if best is None or st2 < best[0]:
                 best = (st2, lv2, lf2, uv2, loops2[0], pairs, apex)
@@ -365,6 +365,72 @@ def lscm(lv, lf, loop):
     if abs(a2.sum()) > 1e-12:
         uv = uv * np.sqrt(a3.sum() / abs(a2.sum()))
     return uv
+
+
+def _folded(uv, lf):
+    U = uv[lf]
+    a = 0.5 * ((U[:, 1, 0] - U[:, 0, 0]) * (U[:, 2, 1] - U[:, 0, 1]) - (U[:, 2, 0] - U[:, 0, 0]) * (U[:, 1, 1] - U[:, 0, 1]))
+    pos, neg = a[a > 0].sum(), -a[a < 0].sum()
+    return float(min(pos, neg) / max(pos + neg, 1e-18))
+
+
+def arap_refine(lv, lf, uv0, iters=8):
+    """As-rigid-as-possible refinement (Liu et al. 2008) of a flattening: alternately fit the closest rotation to every
+    triangle and solve for positions. Keeps lengths close to 3D (lower stretch than conformal LSCM). Falls back to uv0
+    if the result folds over more than the start did."""
+    n, m = len(lv), len(lf)
+    X, Y = local_frames(lv, lf)
+    P = np.stack([X, Y], 2)                                        # (m, 3, 2) local rest coordinates
+    w = np.empty((m, 3))
+    for k in range(3):
+        a, b = P[:, (k + 1) % 3] - P[:, k], P[:, (k + 2) % 3] - P[:, k]
+        w[:, k] = 0.5 * (a * b).sum(1) / np.maximum(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]), 1e-12)
+    w = np.maximum(w, 1e-4 * max(float(np.median(w)), 1e-9))       # obtuse triangles would make the solve indefinite
+    rows, cols, vals = [], [], []
+    for k in range(3):
+        i, j = lf[:, (k + 1) % 3], lf[:, (k + 2) % 3]
+        rows += [i, j, i, j]; cols += [i, j, j, i]; vals += [w[:, k], w[:, k], -w[:, k], -w[:, k]]
+    L = sparse.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tolil()
+    pin = int(lf[0, 0])
+    L[pin, :] = 0
+    L[pin, pin] = 1.0
+    lu = splu(L.tocsc())
+    E = [P[:, (k + 1) % 3] - P[:, (k + 2) % 3] for k in range(3)]          # rest edge i - j of the edge opposite corner k
+    I = [lf[:, (k + 1) % 3] for k in range(3)]
+    J = [lf[:, (k + 2) % 3] for k in range(3)]
+    uv = uv0.copy()
+    f0 = _folded(uv0, lf)
+    for _ in range(iters):
+        S = np.zeros((m, 2, 2))
+        for k in range(3):
+            S += w[:, k, None, None] * np.einsum("mi,mj->mij", E[k], uv[I[k]] - uv[J[k]])
+        U, _s, Vt = np.linalg.svd(S)
+        R = np.einsum("mji,mkj->mik", Vt, U)                            # V U^T
+        det = np.linalg.det(R)
+        Vt2 = Vt.copy()
+        Vt2[:, 1, :] *= np.where(det < 0, -1.0, 1.0)[:, None]
+        R = np.einsum("mji,mkj->mik", Vt2, U)
+        b = np.zeros((n, 2))
+        for k in range(3):
+            re = w[:, k, None] * np.einsum("mij,mj->mi", R, E[k])
+            np.add.at(b, I[k], re)
+            np.add.at(b, J[k], -re)
+        b[pin] = uv0[pin]
+        uv = np.stack([lu.solve(b[:, 0]), lu.solve(b[:, 1])], 1)
+    return uv if _folded(uv, lf) <= f0 + 0.005 and np.isfinite(uv).all() else uv0
+
+
+def flatten_patch(lv, lf, loop, p):
+    """LSCM first; if that leaves the piece over the stretch limit, refine with ARAP and keep whichever is better."""
+    uv = lscm(lv, lf, loop)
+    if getattr(p, "flatten", "arap") != "arap":
+        return uv
+    w = tri_areas(lv, lf)
+    st = wpercentile(stretch(lv, lf, uv), w)
+    if st <= p.max_stretch or st > p.max_stretch * 1.25:       # fine already, or too far gone for ARAP to rescue (it gains ~5-15%)
+        return uv
+    uv2 = arap_refine(lv, lf, uv)
+    return uv2 if wpercentile(stretch(lv, lf, uv2), w) < st else uv
 
 
 def stretch(lv, lf, uv):
@@ -466,7 +532,7 @@ def analyze_panel(V, F, fids, p, want_uv=True, cap=False):
         info["width"] = float(np.sort(ext)[-2]) if len(ext) > 1 else 0.0
         return info
     loop = loops[0]
-    uv = lscm(lv, lf, loop)
+    uv = flatten_patch(lv, lf, loop, p)
     st = stretch(lv, lf, uv)
     if getattr(p, "darts", 0) > 0 and wpercentile(st, tri_areas(lv, lf)) > p.max_stretch:
         blocked = {v for s_ in slits for v, d in s_["pairs"]} | {d for s_ in slits for v, d in s_["pairs"]}

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.0
+- as-rigid-as-possible refinement of the flattening (`--flatten arap`, default): a piece that is slightly over the stretch limit is re-flattened to keep lengths close to 3D, which lowers stretch by about 5 to 15% so fewer cuts are needed. `--flatten lscm` keeps the conformal result only
+
 ## 0.8.0
 - `flatee suggest`: tested fixes for problem panels. Every candidate split (six directions, five positions) and neighbour merge is applied for real and the pieces it creates are measured, so the agent picks from outcomes; candidates come as ready-to-use plan ops with a `resolves` flag and a score
 - `flatee preview`: an image of the current cut (pieces coloured by stretch, rule breakers outlined, ids and sizes) as SVG, plus PNG when cairosvg is installed

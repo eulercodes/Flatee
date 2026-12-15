@@ -81,7 +81,7 @@ The viewer can also colour the pieces by curvature or by **distortion** (stretch
 2. **Heatmap.** Per-vertex curvature score 0 to 1 from the Gaussian (angle defect) and mean (cotangent) curvature.
 3. **Small parts.** Compact high-curvature clusters smaller than 30 mm are smoothed flat.
 4. **Decimate.** Quadric decimation removes vertices in flat areas first.
-5. **Cut.** Flat areas grow into big panels (crease-aware, with the angle defect averaged over a few rings); panels stop growing when they absorb too much curvature. Each panel is flattened (LSCM), and split until it is a disc, has 3 or 4 corners and low stretch. Tube-like pieces are cut open along one seam instead of being split in two. Panels under 30 mm join a neighbour, then a minimising pass merges neighbours whenever every rule still holds (`--no-minimize` to skip).
+5. **Cut.** Flat areas grow into big panels (crease-aware, with the angle defect averaged over a few rings); panels stop growing when they absorb too much curvature. Each panel is flattened (LSCM, refined with as-rigid-as-possible when it is over the stretch limit), and split until it is a disc, has 3 or 4 corners and low stretch. Tube-like pieces are cut open along one seam instead of being split in two. Panels under 30 mm join a neighbour, then a minimising pass merges neighbours whenever every rule still holds (`--no-minimize` to skip).
 6. **Finish.** Grain alignment, seam allowance or glue tabs, matching notches and labels, shelf-packed sheet.
 7. **Export.** JSON, SVG, PDF. See [docs/ALGORITHM.md](docs/ALGORITHM.md) and [docs/PATTERN_FORMAT.md](docs/PATTERN_FORMAT.md).
 

@@ -16,7 +16,7 @@
 | Refine | `panels.refine` | fills holes, then splits any panel that is not a disc, has more than 4 corners or has p95 stretch > `max_stretch` (cheapest of several 2D/3D planar cuts) |
 | Merge | `panels.merge_small` | panels narrower than `min_size_mm` join the neighbour with the longest shared border |
 | Borders | `panels.smooth_borders` | Taubin smoothing of shared cut lines (seams stay exact) |
-| Flatten | `panels.lscm` | least-squares conformal map, rescaled to the 3D area |
+| Flatten | `panels.flatten_patch` | least-squares conformal map (LSCM) rescaled to the 3D area; a piece that is over the stretch limit but within 25% of it is refined with ARAP (`panels.arap_refine`: closest rotation per triangle, then a global solve, a few rounds) and the better result is kept. `--flatten lscm` turns the refinement off |
 | Corners | `panels.find_corners` | resample and smooth outline, turning angle ≥ `corner_deg` is a corner; smooth outlines get synthetic corners to make 4 |
 | Export | `pipeline.build_pattern` | rotate to principal axes, shelf-pack, record seams |
 
