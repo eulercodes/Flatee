@@ -6,7 +6,7 @@ import trimesh
 
 
 def write_json(pattern, path):
-    Path(path).write_text(json.dumps(pattern, separators=(",", ":")))
+    Path(path).write_text(json.dumps(pattern, separators=(",", ":")), encoding="utf-8")
 
 
 def _ramp(t):

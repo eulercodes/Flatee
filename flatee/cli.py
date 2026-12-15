@@ -100,9 +100,9 @@ def _write_all(out, st, labels, p, name, a):
     pat = build_pattern(st, labels, p, name)
     write_heatmap(st, out / "heatmap.ply")
     save_state(out / "state.npz", st, labels, p)
-    (out / "analysis.json").write_text(json.dumps(analysis(st, labels, p), indent=1))
+    (out / "analysis.json").write_text(json.dumps(analysis(st, labels, p), indent=1), encoding="utf-8")
     viol = validate(pat, p)
-    (out / "violations.json").write_text(json.dumps(viol, indent=1))
+    (out / "violations.json").write_text(json.dumps(viol, indent=1), encoding="utf-8")
     s = pat["meta"]["stats"]
     print(f"{s['panels']} panels, sides {s['sides']}, max p95 stretch {s['max_stretch_p95']}, "
           f"min width {s['min_width_mm']} mm, {len(viol)} rule violation(s) -> {out}")
@@ -156,7 +156,7 @@ def main(argv=None):
         return 0 if not viol or a.cmd == "analyze" else 2
     if a.cmd == "apply":
         st, labels, p = load_state(a.state)
-        plan = json.loads(Path(a.plan).read_text())
+        plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
         if plan.get("params"):
             p = Params.from_dict({**p.to_dict(), **plan["params"]})
         labels, log = apply_ops(st["V"], st["F"], labels, plan.get("ops", []), p)
@@ -173,7 +173,7 @@ def main(argv=None):
         p = _params(a, p0)
         rep = suggest(st, labels, p, a.panel, a.top)
         out = Path(a.out or Path(a.state).with_name("suggestions.json"))
-        out.write_text(json.dumps(rep, indent=1))
+        out.write_text(json.dumps(rep, indent=1), encoding="utf-8")
         flagged = [x for x in rep["panels"] if x["issues"]]
         print(f"{len(rep['panels'])} panel(s) examined, {len(flagged)} with issues -> {out}")
         for x in rep["panels"]:
@@ -189,7 +189,7 @@ def main(argv=None):
         print("wrote", ", ".join(str(f) for f in files))
         return 0
     if a.cmd == "validate":
-        pat = json.loads(Path(a.pattern).read_text())
+        pat = json.loads(Path(a.pattern).read_text(encoding="utf-8"))
         p = Params.from_dict(pat.get("meta", {}).get("params"))
         if a.min_size_mm: p.min_size_mm = a.min_size_mm
         if a.max_stretch: p.max_stretch = a.max_stretch
@@ -208,7 +208,7 @@ def main(argv=None):
             print(f"  {n:<6} ({ax[n]}): {info['source_mm'][i]:>9.1f} mm  ->  {info['final_mm'][i]:>9.1f} mm   (scale {info['scale'][i]:.4g})")
         return 0
     if a.cmd == "export":
-        pat = json.loads(Path(a.pattern).read_text())
+        pat = json.loads(Path(a.pattern).read_text(encoding="utf-8"))
         fin = pat["meta"].get("finish", {})
         p = Params.from_dict(pat["meta"].get("params"))
         preset = FABRICS.get(a.fabric, {}) if a.fabric else {}

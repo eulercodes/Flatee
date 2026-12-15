@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+- every text file Flatee reads or writes now uses UTF-8 explicitly (Windows defaults to a different encoding)
+- tests for paths with spaces and non-ASCII characters; the suite also passes on an older stack (numpy 1.26, scipy 1.11, shapely 2.0, trimesh 4.2)
+- CI runs on Ubuntu, Windows and macOS with Python 3.10 and 3.12, 20 minute limit per job
+
 ## 0.9.0
 - as-rigid-as-possible refinement of the flattening (`--flatten arap`, default): a piece that is slightly over the stretch limit is re-flattened to keep lengths close to 3D, which lowers stretch by about 5 to 15% so fewer cuts are needed. `--flatten lscm` keeps the conformal result only
 

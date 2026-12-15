@@ -61,7 +61,7 @@ def test_ply_and_off_roundtrip(tmp_path):
 
 
 def test_unsupported_format_message(tmp_path):
-    (tmp_path / "x.xyz").write_text("1 2 3")
+    (tmp_path / "x.xyz").write_text("1 2 3", encoding="utf-8")
     with pytest.raises(ValueError, match="Unsupported"):
         load_mesh(tmp_path / "x.xyz")
 
@@ -106,7 +106,7 @@ def test_pattern_matches_schema_basics(demo_dir):
     p = Params()
     st = prepare(demo_dir / "demo_torso.stl", p, log=lambda *_: None)
     pat = build_pattern(st, auto_segment(st, p), p, "demo")
-    schema = json.loads((ROOT / "schema" / "pattern.schema.json").read_text())
+    schema = json.loads((ROOT / "schema" / "pattern.schema.json").read_text(encoding="utf-8"))
     assert set(schema["required"]) <= set(pat)
     for pn in pat["panels"]:
         assert len(pn["positions3d"]) % 3 == 0 and len(pn["uv"]) == len(pn["positions3d"]) // 3 * 2
@@ -185,7 +185,7 @@ def test_rescale_and_export_pdf_svg(demo_dir, tmp_path):
     write_sheet_svg(pat, tmp_path / "s.svg")
     files = write_parts_svg(pat, tmp_path / "parts")
     assert len(files) == len(pat["panels"])
-    assert "50 x 30 mm check box" in (tmp_path / "s.svg").read_text()
+    assert "50 x 30 mm check box" in (tmp_path / "s.svg").read_text(encoding="utf-8")
     r = write_pdf(pat, tmp_path / "p.pdf", paper="A4")
     assert r["tile_pages"] >= 1 and (tmp_path / "p.pdf").read_bytes()[:4] == b"%PDF"
     r2 = write_pdf(pat, tmp_path / "p3.pdf", paper="A3", orientation="landscape")
@@ -338,7 +338,7 @@ def test_cli_dxf_and_nest_flags(demo_dir, tmp_path):
     assert main(["run", str(demo_dir / "demo_torso.stl"), "-o", str(tmp_path), "--fabric", "woven", "--dxf", "--nest-width", "1400", "--svg", "none"]) == 0
     for f in ("pattern.json", "pattern.dxf", "nested.dxf", "nest.svg"):
         assert (tmp_path / f).exists()
-    meta = json.loads((tmp_path / "pattern.json").read_text())["meta"]
+    meta = json.loads((tmp_path / "pattern.json").read_text(encoding="utf-8"))["meta"]
     assert meta["nesting"]["fabric_width_mm"] == 1400 and meta["params"]["fabric"] == "woven"
 
 
@@ -447,10 +447,10 @@ def test_cli_suggest_and_preview(demo_dir, tmp_path):
     from flatee.cli import main
     assert main(["analyze", str(demo_dir / "demo_torso.stl"), "-o", str(tmp_path), "--svg", "none"]) == 0
     assert main(["suggest", str(tmp_path / "state.npz"), "--max-stretch", "1.05", "--top", "2"]) == 0
-    sug = json.loads((tmp_path / "suggestions.json").read_text())
+    sug = json.loads((tmp_path / "suggestions.json").read_text(encoding="utf-8"))
     assert sug["rules"]["max_stretch"] == 1.05 and sug["panels"]
     assert main(["preview", str(tmp_path / "state.npz")]) == 0
-    assert "<svg" in (tmp_path / "preview.svg").read_text()
+    assert "<svg" in (tmp_path / "preview.svg").read_text(encoding="utf-8")
 
 
 def test_arap_lowers_stretch_without_folding():
@@ -471,3 +471,16 @@ def test_arap_lowers_stretch_without_folding():
     a = analyze_panel(V, F, fids, Params(max_stretch=lim * 0.8 + 0.2 * before, flatten="arap"))
     b = analyze_panel(V, F, fids, Params(max_stretch=lim * 0.8 + 0.2 * before, flatten="lscm"))
     assert a["st_p95"] <= b["st_p95"] + 1e-9
+
+
+def test_paths_with_spaces_and_non_ascii_characters(demo_dir, tmp_path):
+    from flatee.cli import main
+    model = tmp_path / "my model \u00fc" / "torso \u00e9.stl"
+    model.parent.mkdir()
+    model.write_bytes((demo_dir / "demo_torso.stl").read_bytes())
+    out = tmp_path / "out \u00f1 dir"
+    assert main(["run", str(model), "-o", str(out), "--svg", "both", "--pdf", "--paper", "210x297"]) == 0
+    for f in ("pattern.json", "pattern.svg", "pattern.pdf", "heatmap.ply", "state.npz"):
+        assert (out / f).exists()
+    assert json.loads((out / "pattern.json").read_text(encoding="utf-8"))["meta"]["source"] == "torso \u00e9.stl"
+    assert (out / "parts" / "part_000.svg").read_text(encoding="utf-8").startswith("<svg")
