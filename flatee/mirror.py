@@ -3,6 +3,13 @@ import numpy as np
 import trimesh
 
 
+def _plane_offset(mesh, ax):
+    """Where the plane perpendicular to ax goes: the area-weighted centre of the surface. For a symmetric surface this is
+    exactly the mirror plane, and unlike the bounding-box centre it does not wobble with a single extreme vertex."""
+    area = mesh.area_faces
+    return float((mesh.triangles_center[:, ax] * area).sum() / area.sum())
+
+
 def _asymmetry(mesh, ax, off, diag, samples=1500):
     """95th percentile distance from surface points reflected through the plane to the surface, relative to the diagonal.
     Measured to the surface (not to vertices), so it does not depend on how the mesh is triangulated."""
@@ -26,7 +33,7 @@ def detect_mirror(V, F, tol=0.012):
     diag = float(np.linalg.norm(np.ptp(V, axis=0)))
     best = None
     for ax in (0, 1, 2):
-        off = float((V[:, ax].min() + V[:, ax].max()) / 2)
+        off = _plane_offset(mesh, ax)
         err = _asymmetry(mesh, ax, off, diag)
         if best is None or err < best[2]:
             best = (ax, off, err)
@@ -69,8 +76,9 @@ def choose_plane(V, F, spec):
     if spec == "auto":
         return detect_mirror(V, F)
     ax = "xyz".index(spec)
-    off = float((V[:, ax].min() + V[:, ax].max()) / 2)
-    err = _asymmetry(trimesh.Trimesh(V, F, process=False), ax, off, float(np.linalg.norm(np.ptp(V, axis=0))))
+    mesh = trimesh.Trimesh(V, F, process=False)
+    off = _plane_offset(mesh, ax)
+    err = _asymmetry(mesh, ax, off, float(np.linalg.norm(np.ptp(V, axis=0))))
     if err > 0.02:
         raise ValueError(f"the model is not mirror symmetric about {spec} ({err:.1%} deviation); use --mirror auto or off")
     return ax, off, err

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+- mirror plane offset is now the area-weighted centre of the surface instead of the bounding-box centre, which could wobble by hundredths of a millimetre with a single extreme vertex (visible on CI as a slightly different plane)
+- test fix: the twin check compared two sorted point lists row by row, so rounding to 3 decimals could reorder tied rows on some platforms; it now matches points by nearest neighbour
+
 ## 0.10.0
 - mirror symmetry (`--mirror off|auto|x|y|z`, off by default): a symmetric model is cut on one half and rebuilt by reflection, so pieces come in exact left/right pairs with a centre seam; SVG and PDF print one piece of each pair marked "cut 2: one flipped over", DXF and nesting keep both; twins are shown with an apostrophe (`#3'`) and mirrored seams share their S number
 - symmetry is measured against the surface rather than the vertices, so it does not depend on how the mesh was triangulated
