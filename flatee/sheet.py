@@ -6,6 +6,11 @@ from xml.sax.saxutils import escape
 INK, STITCH, GRAIN = "#000", "#d6232a", "#555"
 
 
+def primaries(pat):
+    """Pieces that are printed: for a mirror-symmetric garment only one of every left/right pair."""
+    return [p for p in pat["panels"] if p.get("mirror_of") is None]
+
+
 def _pts(r):
     return " ".join(f"{x:.2f},{y:.2f}" for x, y in r)
 
@@ -50,6 +55,8 @@ def panel_svg(pn, glue=False):
     o.append(f'<text x="{x + 4:.1f}" y="{y - 8:.1f}" font-size="7" font-weight="bold" fill="{INK}">#{i}</text>')
     o.append(f'<text x="{x + 4:.1f}" y="{y - 3:.1f}" font-size="3" fill="#222">{pn["sides"]} sides, finished {f[0]:.0f} x {f[1]:.0f} mm</text>')
     o.append(f'<text x="{x + 4:.1f}" y="{y + 1:.1f}" font-size="3" fill="#222">cut {c[0]:.0f} x {c[1]:.0f} mm</text>')
+    if pn.get("has_mirror"):
+        o.append(f'<text x="{x + 4:.1f}" y="{y + 5:.1f}" font-size="3.4" font-weight="bold" fill="{STITCH}">cut 2: one flipped over (mirror)</text>')
     o.append("</g>")
     return "\n".join(o)
 
@@ -72,7 +79,7 @@ def _size_line(pat):
 
 
 def sheet_svg(pat):
-    W, H = pat["sheet"]["width"], pat["sheet"]["height"]
+    W, H = pat["sheet"].get("print_width", pat["sheet"]["width"]), pat["sheet"].get("print_height", pat["sheet"]["height"])
     fin = pat["meta"].get("finish", {})
     mode = fin.get("mode", "sew")
     sa = fin.get("seam_allowance_mm", 0)
@@ -81,10 +88,10 @@ def sheet_svg(pat):
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}mm" height="{H}mm" viewBox="0 0 {W} {H}" font-family="Arial, Helvetica, sans-serif">',
          f'<rect width="{W}" height="{H}" fill="#fff"/>',
          f'<text x="10" y="14" font-size="9" font-weight="bold">{name}: pattern sheet, print at 100 % (1:1)</text>',
-         f'<text x="10" y="21" font-size="3.8">Sheet {W:.0f} x {H:.0f} mm, {len(pat["panels"])} parts, {len(pat["seams"])} seams; {what}. {escape(_size_line(pat))}</text>',
+         f'<text x="10" y="21" font-size="3.8">Sheet {W:.0f} x {H:.0f} mm, {len(primaries(pat))} parts, {len(pat["seams"])} seams; {what}. {escape(_size_line(pat))}</text>',
          '<text x="10" y="26.5" font-size="3.8">Match notches and S numbers when joining: S3 on one part meets S3 on the other. Grain arrows run along the fabric grain.</text>',
          _legend(10, 33, mode)]
-    for pn in pat["panels"]:
+    for pn in primaries(pat):
         o.append(panel_svg(pn, mode == "glue"))
     o.append(f'<line x1="10" y1="{H - 14}" x2="110" y2="{H - 14}" stroke="{INK}" stroke-width="0.6"/>'
              f'<line x1="10" y1="{H - 16}" x2="10" y2="{H - 12}" stroke="{INK}" stroke-width="0.6"/>'
@@ -123,8 +130,10 @@ def write_sheet_svg(pat, path):
 def write_parts_svg(pat, folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob("part_*.svg"):                 # leftovers from an earlier run with more parts
+        old.unlink()
     out = []
-    for pn in pat["panels"]:
+    for pn in primaries(pat):
         if pn["cut"]:
             f = folder / f"part_{pn['id']:03d}.svg"
             f.write_text(part_svg(pat, pn), encoding="utf-8")

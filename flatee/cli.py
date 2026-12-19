@@ -185,6 +185,9 @@ def main(argv=None):
         st, labels, p = load_state(a.state)
         pat = build_pattern(st, labels, p, st.get("source") or "model")
         iss = {x["id"]: x["issues"] for x in analysis(st, labels, p)["panels"] if x["issues"]}
+        if st.get("mirror"):                        # the twins share the issues of the half they mirror
+            half = int(labels.max()) + 1
+            iss.update({k + half: v for k, v in list(iss.items())})
         files = write_preview(pat, iss, p, Path(a.out or Path(a.state).with_name("preview")))
         print("wrote", ", ".join(str(f) for f in files))
         return 0

@@ -3,37 +3,206 @@
   "$id": "https://github.com/eulercodes/Flatee/schema/pattern.schema.json",
   "title": "Flatee pattern",
   "type": "object",
-  "required": ["format", "version", "units", "meta", "sheet", "panels", "seams"],
+  "required": [
+    "format",
+    "version",
+    "units",
+    "meta",
+    "sheet",
+    "panels",
+    "seams"
+  ],
   "properties": {
-    "format": { "const": "flatee.pattern" },
-    "version": { "const": 1 },
-    "units": { "const": "mm" },
-    "meta": { "type": "object", "properties": { "name": { "type": "string" }, "source": { "type": ["string", "null"] }, "generator": { "type": "string" }, "created": { "type": "string" }, "params": { "type": "object" }, "stats": { "type": "object" }, "bbox_mm": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }, "up": { "enum": ["z", "y"] } } },
-    "sheet": { "type": "object", "required": ["width", "height"], "properties": { "width": { "type": "number" }, "height": { "type": "number" } } },
+    "format": {
+      "const": "flatee.pattern"
+    },
+    "version": {
+      "const": 1
+    },
+    "units": {
+      "const": "mm"
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generator": {
+          "type": "string"
+        },
+        "created": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object"
+        },
+        "stats": {
+          "type": "object"
+        },
+        "bbox_mm": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "up": {
+          "enum": [
+            "z",
+            "y"
+          ]
+        }
+      }
+    },
+    "sheet": {
+      "type": "object",
+      "required": [
+        "width",
+        "height"
+      ],
+      "properties": {
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      }
+    },
     "panels": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "sides", "positions3d", "uv", "faces", "boundary", "corners"],
+        "required": [
+          "id",
+          "sides",
+          "positions3d",
+          "uv",
+          "faces",
+          "boundary",
+          "corners"
+        ],
         "properties": {
-          "id": { "type": "integer" },
-          "sides": { "enum": [3, 4], "description": "Number of sides. Other values appear only in files that violate the rules." },
-          "synthetic_corners": { "type": "boolean" },
-          "is_disc": { "type": "boolean" },
-          "area_mm2": { "type": "number" }, "width_mm": { "type": "number" },
-          "stretch_p95": { "type": "number" }, "stretch_max": { "type": "number" },
-          "positions3d": { "type": "array", "items": { "type": "number" }, "description": "Flat xyz triples, assembled position of each panel vertex." },
-          "uv": { "type": "array", "items": { "type": "number" }, "description": "Flat xy pairs, position on the cutting sheet (mm, y down, outside of fabric facing up)." },
-          "faces": { "type": "array", "items": { "type": "integer" }, "description": "Flat triples of panel-local vertex indices." },
-          "curvature": { "type": "array", "items": { "type": "number" }, "description": "Heatmap score 0..1 per vertex." },
-          "face_stretch": { "type": "array", "items": { "type": "number" }, "description": "Stretch of each triangle after flattening (1.0 = none)." },
-          "outline": { "type": "array", "description": "Stitch line polygon [[x,y],...] in sheet mm." },
-          "cut": { "type": "array", "description": "Cut line polygon (allowance or tabs included)." },
-          "tabs": { "type": "array" }, "notches": { "type": "array" }, "labels": { "type": "array" },
-          "grain": { "type": ["array", "null"], "description": "Two points [[x,y],[x,y]]." },
-          "size_mm": { "type": "object" },
-          "boundary": { "type": "array", "items": { "type": "integer" }, "description": "Ordered outline as vertex indices." },
-          "corners": { "type": "array", "items": { "type": "integer" }, "description": "Indices into boundary that are corners." }
+          "id": {
+            "type": "integer"
+          },
+          "sides": {
+            "enum": [
+              3,
+              4
+            ],
+            "description": "Number of sides. Other values appear only in files that violate the rules."
+          },
+          "synthetic_corners": {
+            "type": "boolean"
+          },
+          "is_disc": {
+            "type": "boolean"
+          },
+          "area_mm2": {
+            "type": "number"
+          },
+          "width_mm": {
+            "type": "number"
+          },
+          "stretch_p95": {
+            "type": "number"
+          },
+          "stretch_max": {
+            "type": "number"
+          },
+          "positions3d": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Flat xyz triples, assembled position of each panel vertex."
+          },
+          "uv": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Flat xy pairs, position on the cutting sheet (mm, y down, outside of fabric facing up)."
+          },
+          "faces": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Flat triples of panel-local vertex indices."
+          },
+          "curvature": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Heatmap score 0..1 per vertex."
+          },
+          "face_stretch": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Stretch of each triangle after flattening (1.0 = none)."
+          },
+          "outline": {
+            "type": "array",
+            "description": "Stitch line polygon [[x,y],...] in sheet mm."
+          },
+          "cut": {
+            "type": "array",
+            "description": "Cut line polygon (allowance or tabs included)."
+          },
+          "tabs": {
+            "type": "array"
+          },
+          "notches": {
+            "type": "array"
+          },
+          "labels": {
+            "type": "array"
+          },
+          "grain": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "description": "Two points [[x,y],[x,y]]."
+          },
+          "size_mm": {
+            "type": "object"
+          },
+          "boundary": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Ordered outline as vertex indices."
+          },
+          "corners": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Indices into boundary that are corners."
+          },
+          "mirror_of": {
+            "type": "integer",
+            "description": "This panel is the mirror image of that panel (mirror-symmetric garments)."
+          },
+          "has_mirror": {
+            "type": "boolean",
+            "description": "This panel is printed once and cut twice, once flipped."
+          }
         }
       }
     },
@@ -41,10 +210,33 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["a", "b", "edges"],
+        "required": [
+          "a",
+          "b",
+          "edges"
+        ],
         "properties": {
-          "a": { "type": "integer" }, "b": { "type": "integer" }, "length_mm": { "type": "number" },
-          "edges": { "type": "array", "items": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 }, "description": "[a_v0, a_v1, b_v0, b_v1]: the same 3D edge in panel a and panel b." }
+          "a": {
+            "type": "integer"
+          },
+          "b": {
+            "type": "integer"
+          },
+          "length_mm": {
+            "type": "number"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "description": "[a_v0, a_v1, b_v0, b_v1]: the same 3D edge in panel a and panel b."
+          }
         }
       }
     }

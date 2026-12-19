@@ -25,6 +25,8 @@ inside the rules below. Never edit `pattern.json` by hand.
    If the model is not in millimetres add `--unit-scale 1000` (metres) or `--unit-scale 25.4` (inches). Check sizes first with
    `flatee size model.stl [--unit-scale ...] [--up y]` and set the wanted size with `--scale`, `--height`, `--width` or `--length`.
    Pick the material with `--fabric woven|knit|stretch|leather|paper` (sets the stretch limit and allowance).
+   If the garment is left/right symmetric add `--mirror auto`: only half is cut and mirrored (ids with an apostrophe
+   are the mirror twins; edit the primary ids only, the twins follow).
    Thick or lined shells are reduced to their outer skin automatically (`--skin all` to keep everything).
 3. Read `work/analysis.json`. It lists every panel with `area_mm2`, `width_mm`, `sides`, `stretch_p95`,
    `mean_curvature`, `centroid`, `bbox_min/max`, `neighbours` (id: shared border length in mm) and `issues`.

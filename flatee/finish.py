@@ -105,8 +105,25 @@ def finish_pattern(pat, p: Params, log=print):
         fin = _poly(uv[b]).simplify(0.1, preserve_topology=True) if b else Polygon()
         local.append(dict(uv=uv, fin=fin, P3=P3))
     # seams -> chains on each panel, with consistent 3D parametrisation on both sides
-    for i, s in enumerate(pat["seams"]):
-        s["id"] = i + 1
+    mirror = pat["meta"].get("mirror")
+    n_half = mirror["half_panels"] if mirror else None
+    first = {}                                   # a mirrored seam gets the same S number as the seam it mirrors
+    count = 0
+    for s in pat["seams"]:
+        twin_key = None
+        if n_half is not None and s["a"] >= n_half and s["b"] >= n_half:
+            twin_key = (s["a"] - n_half, s["b"] - n_half, s.get("kind", "seam"))
+        if twin_key in first:
+            s["id"] = first[twin_key].pop(0)
+            continue
+        count += 1
+        s["id"] = count
+        if n_half is not None and s["a"] < n_half and s["b"] < n_half:
+            first.setdefault((s["a"], s["b"], s.get("kind", "seam")), []).append(count)
+
+    def pid(k):
+        mo = panels[k].get("mirror_of")
+        return f"{mo}'" if mo is not None else str(k)
     marks = {i: [] for i in range(len(panels))}
     tabs_src = {i: [] for i in range(len(panels))}
     for s in pat["seams"]:
@@ -130,7 +147,7 @@ def finish_pattern(pat, p: Params, log=print):
                 n = max(1, int(round(L / p.notch_spacing_mm)))
                 for k in range(n):
                     pt, tg = _along(pts, sv, L * (k + 0.5) / n)
-                    marks[side].append(dict(seam=s["id"], other=other, kind=s.get("kind", "seam"), pt=pt, tg=tg, count=1 + s["id"] % 3,
+                    marks[side].append(dict(seam=s["id"], other=pid(other), kind=s.get("kind", "seam"), pt=pt, tg=tg, count=1 + s["id"] % 3,
                                             label=(k == n // 2)))
     out_items = []
     for i, pn in enumerate(panels):
@@ -188,14 +205,30 @@ def finish_pattern(pat, p: Params, log=print):
     width = max(np.sqrt(total) * 1.35, max(w for w, _ in dims) + 2 * margin, 420.0)
     x, y, row_h = margin, header, 0.0
     offs = {}
-    for i in np.argsort([-h for _, h in dims]):
-        w, h = dims[i]
-        if x + w + margin > width and x > margin:
-            x, y, row_h = margin, y + row_h + margin + 8.0, 0.0
-        offs[int(i)] = (x - bounds[i][0], y - bounds[i][1])
-        x += w + margin
-        row_h = max(row_h, h)
+    is_twin = [pn.get("mirror_of") is not None for pn in panels]
+    order = [int(i) for i in np.argsort([-h for _, h in dims]) if not is_twin[i]]
+    print_height = None
+    print_width = 0.0
+    if any(is_twin):                              # mirrored twins go below the pieces that are actually printed
+        order_twins = [int(i) for i in np.argsort([-h for _, h in dims]) if is_twin[i]]
+    else:
+        order_twins = []
+    for phase, ids in ((0, order), (1, order_twins)):
+        if phase == 1 and ids:
+            print_height = y + row_h + margin + 30.0
+            x, y, row_h = margin, y + row_h + margin + 30.0, 0.0
+        for i in ids:
+            w, h = dims[i]
+            if x + w + margin > width and x > margin:
+                x, y, row_h = margin, y + row_h + margin + 8.0, 0.0
+            offs[i] = (x - bounds[i][0], y - bounds[i][1])
+            if phase == 0:
+                print_width = max(print_width, x + w + margin)
+            x += w + margin
+            row_h = max(row_h, h)
     height = y + row_h + margin + 30.0
+    if print_height is None:
+        print_height = height
 
     def sh(pt, o):
         return [round(float(pt[0] + o[0]), 2), round(float(pt[1] + o[1]), 2)]
@@ -216,7 +249,8 @@ def finish_pattern(pat, p: Params, log=print):
         pn["size_mm"] = dict(finished=[round(it["size"][0], 1), round(it["size"][1], 1)],
                              cut=[round(dims[i][0], 1), round(dims[i][1], 1)])
         pn["boundary_len_mm"] = round(float(it["fin"].length), 1)
-    pat["sheet"] = dict(width=round(float(width), 1), height=round(float(height), 1))
+    pat["sheet"] = dict(width=round(float(width), 1), height=round(float(height), 1), print_height=round(float(print_height), 1),
+                     print_width=round(float(max(print_width, 420.0) if any(is_twin) else width), 1))
     pat["meta"]["finish"] = dict(mode=p.mode, seam_allowance_mm=sa, tab_width_mm=p.tab_width_mm,
                                  grain_axis=p.grain_axis, grain_from=p.grain_from, notch_spacing_mm=p.notch_spacing_mm)
     for s in pat["seams"]:

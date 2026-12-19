@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0
+- mirror symmetry (`--mirror off|auto|x|y|z`, off by default): a symmetric model is cut on one half and rebuilt by reflection, so pieces come in exact left/right pairs with a centre seam; SVG and PDF print one piece of each pair marked "cut 2: one flipped over", DXF and nesting keep both; twins are shown with an apostrophe (`#3'`) and mirrored seams share their S number
+- symmetry is measured against the surface rather than the vertices, so it does not depend on how the mesh was triangulated
+- the sheet SVG, the parts folder and the PDF only contain the printed pieces; old `part_*.svg` files from an earlier run are removed
+- tests no longer assume how many panels a platform produces (the macOS CI run exposed a test that did)
+
 ## 0.9.1
 - every text file Flatee reads or writes now uses UTF-8 explicitly (Windows defaults to a different encoding)
 - tests for paths with spaces and non-ASCII characters; the suite also passes on an older stack (numpy 1.26, scipy 1.11, shapely 2.0, trimesh 4.2)

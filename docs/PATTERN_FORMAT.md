@@ -15,3 +15,8 @@ Per panel, in sheet coordinates (mm): `outline` (stitch line polygon), `cut` (ou
 (`{seam, other, poly}` in glue mode), `notches` (`{seam, a, b}` segments), `labels` (`{text, at, size}`), `grain` (two points),
 `label_at`, `size_mm` (`finished` and `cut` bounding boxes), `boundary_len_mm`. Per seam: `id` (S number) and `notch_count`.
 `meta.size` holds `source_mm`, `scale`, `final_mm` and the axis names, `meta.finish` the finishing options.
+
+## Added in 0.10.0 (mirror symmetry)
+`meta.mirror` is `null` or `{axis, offset, error, half_panels}`. Panels `0..half_panels-1` are cut; panel `k + half_panels` is the exact
+mirror image of panel `k` and carries `mirror_of: k`; the printed panel carries `has_mirror: true`. A mirrored seam has the same `id` (S number)
+as the seam it mirrors. `sheet.print_width` and `sheet.print_height` bound the printed pieces (twins are laid out below).

@@ -55,6 +55,14 @@ Sizes are read from the model (after `--unit-scale`) and printed. Change them wi
 - `--dxf` writes `pattern.dxf` (millimetres, y up) with layers `CUT`, `STITCH`, `GRAIN`, `NOTCH`, `TEXT`, `TAB`. Needs `pip install "flatee[dxf]"`.
 - `--nest-width 1400` lays the parts on a roll of that width (grain along the length) and writes `nest.svg` (and `nested.dxf` with `--dxf`) plus the length needed in metres and yards, one of each part. It is a simple shelf layout, so treat the length as an upper bound: a hand-made marker usually packs tighter.
 
+### Mirror symmetry
+`--mirror auto` looks for a mirror plane (left/right, front/back or top/bottom); `--mirror x|y|z` insists on one. If the model is symmetric,
+Flatee cuts **one half** and mirrors it, so every piece has an exact twin, the cut is cleaner, and only half the pieces are printed.
+`pattern.json` keeps both (`mirror_of` marks a twin, `has_mirror` marks the printed one) so the viewer can assemble the whole garment.
+SVG and PDF print one piece of each pair, marked **cut 2: one flipped over (mirror)**; the DXF and the fabric nesting include both,
+because a cutter or a marker needs both. Twins are written with an apostrophe (`#3'`). Panels touching the mirror plane meet their twin in a
+centre seam.
+
 ### Darts
 `--darts N` lets each panel use up to N darts (a slit from the nearest edge to the most curved point, sewn shut) to meet the stretch limit instead of being split. Darts help where the curvature is concentrated (a bust, a shoulder point); evenly curved surfaces such as a sphere still need more panels. The woven, leather and paper presets turn darts on. A dart is a seam of the piece with itself, labelled `dart S12`, with notches on both sides.
 

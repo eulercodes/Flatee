@@ -34,7 +34,7 @@ def _shift(pn, dx, dy):
                 notches=[(pt(n["a"]), pt(n["b"])) for n in pn["notches"]],
                 labels=[dict(text=l["text"], at=pt(l["at"]), size=l["size"]) for l in pn["labels"]],
                 grain=[pt(g) for g in pn["grain"]] if pn.get("grain") else None, label_at=pt(pn["label_at"]),
-                size=pn["size_mm"], area=pn["area_mm2"])
+                size=pn["size_mm"], area=pn["area_mm2"], has_mirror=bool(pn.get("has_mirror")))
 
 
 def _bounds(pn):
@@ -45,10 +45,10 @@ def _bounds(pn):
 
 def _layout(pat, width, margin, top, keep=False):
     """Place parts. keep=True reuses the sheet from pattern.json, otherwise shelf-pack to `width`."""
-    items = [p for p in pat["panels"] if p["cut"]]
+    items = [p for p in pat["panels"] if p["cut"] and p.get("mirror_of") is None]      # mirrored twins are not printed
     if keep:
         placed = [_shift(p, 0, 0) for p in items]
-        W, H = pat["sheet"]["width"], pat["sheet"]["height"]
+        W, H = pat["sheet"].get("print_width", pat["sheet"]["width"]), pat["sheet"].get("print_height", pat["sheet"]["height"])
         return placed, W, H
     b = [_bounds(p) for p in items]
     dims = [(x1 - x0, y1 - y0) for x0, y0, x1, y1 in b]
@@ -185,12 +185,17 @@ def _ruler(c, x_mm, y_mm, length=100):
         c.line((x_mm + k) * MM, (y_mm - h) * MM, (x_mm + k) * MM, (y_mm + h) * MM)
 
 
+def _pid(pat, k):
+    mo = pat["panels"][k].get("mirror_of")
+    return f"{mo}'" if mo is not None else str(k)
+
+
 def _assembly_order(pat):
     adj = {}
     for s in pat["seams"]:
         adj.setdefault(s["a"], []).append((s["b"], s))
         adj.setdefault(s["b"], []).append((s["a"], s))
-    start = max(pat["panels"], key=lambda p: p["area_mm2"])["id"]
+    start = max([p for p in pat["panels"] if p.get("mirror_of") is None], key=lambda p: p["area_mm2"])["id"]
     seen, order, used = {start}, [], set()
     queue = [start]
     while queue:
@@ -227,6 +232,8 @@ def write_pdf(pat, path, paper="A4", orientation="auto", margin=10.0, overlap=10
             "Check the 100 mm bar below with a ruler before cutting. Tape pages along the shaded overlap strips, matching the + marks.",
             f"Seams: {fin.get('seam_allowance_mm', 0):g} mm seam allowance (solid line = cut, dashed red = stitch)." if not glue else
             f"Glue tabs: {fin.get('tab_width_mm', 10):g} mm (shaded = tab, dashed red = fold line)."]
+    if pat["meta"].get("mirror"):
+        info.append("Mirror-symmetric garment: only one of each left/right pair is printed. Cut every part twice, once flipped over.")
     if sz:
         info.insert(0, f"Model {sz['source_mm'][0]:.0f} x {sz['source_mm'][1]:.0f} x {sz['source_mm'][2]:.0f} mm, scale {sz['scale'][0]:.3g} x "
                        f"{sz['scale'][1]:.3g} x {sz['scale'][2]:.3g}, finished size {sz['final_mm'][0]:.0f} x {sz['final_mm'][1]:.0f} x {sz['final_mm'][2]:.0f} mm "
@@ -261,11 +268,11 @@ def write_pdf(pat, path, paper="A4", orientation="auto", margin=10.0, overlap=10
 
     # --- pages: parts list ---
     rows_txt = [(p["id"], p["sides"], p["size"]["finished"], p["size"]["cut"], p["area"] / 100,
-                 [pageno[t] for t in order if any(_inter(pl2, t, sx, sy, pw, ph, cols, rows, W, H) for pl2 in [p])]) for p in _by_id(pat, placed)]
+                 [pageno[t] for t in order if any(_inter(pl2, t, sx, sy, pw, ph, cols, rows, W, H) for pl2 in [p])], p["has_mirror"]) for p in _by_id(pat, placed)]
     y = pg[1] - 28
     _page_header(c, pg, f"{name}: parts list", "Finished size is the stitch line; cut size includes allowance or tabs. Sizes are bounding boxes after rotating to the grain.")
-    hdr = ["part", "sides", "finished mm", "cut mm", "area cm2", "on pages"]
-    xs = [10, 28, 46, 80, 114, 138]
+    hdr = ["part", "sides", "finished mm", "cut mm", "area cm2", "cut", "on pages"]
+    xs = [10, 26, 42, 74, 106, 126, 146]
     for x, h in zip(xs, hdr):
         _text(c, x * MM, y * MM, h, 3.2, bold=True)
     y -= 5
@@ -273,7 +280,7 @@ def write_pdf(pat, path, paper="A4", orientation="auto", margin=10.0, overlap=10
         if y < 14:
             c.showPage()
             y = pg[1] - 20
-        vals = [f"#{r[0]}", r[1], f"{r[2][0]:.0f} x {r[2][1]:.0f}", f"{r[3][0]:.0f} x {r[3][1]:.0f}", f"{r[4]:.1f}", ", ".join(map(str, r[5]))]
+        vals = [f"#{r[0]}", r[1], f"{r[2][0]:.0f} x {r[2][1]:.0f}", f"{r[3][0]:.0f} x {r[3][1]:.0f}", f"{r[4]:.1f}", "x2 (mirror)" if r[6] else "x1", ", ".join(map(str, r[5]))]
         for x, v in zip(xs, vals):
             _text(c, x * MM, y * MM, str(v), 3)
         y -= 4.4
@@ -281,15 +288,15 @@ def write_pdf(pat, path, paper="A4", orientation="auto", margin=10.0, overlap=10
 
     # --- pages: assembly guide ---
     start, steps, rest = _assembly_order(pat)
-    lines = [f"Start with part #{start} (largest).",
+    lines = [f"Start with part #{start} (largest)." + (" Parts marked with an apostrophe (#3') are the mirror images of the printed parts." if pat["meta"].get("mirror") else ""),
              "Join parts in this order. Match the S numbers and the notch ticks (1, 2 or 3 ticks identify the seam)."]
     verb = "Glue" if glue else "Sew"
     for n, (a, b, s) in enumerate(steps, 1):
-        lines.append(f"{n:>3}. {verb} #{b} to #{a} along S{s['id']}  ({s['length_mm']:.0f} mm, {s.get('notch_count', 1)} notch tick(s))")
+        lines.append(f"{n:>3}. {verb} #{_pid(pat, b)} to #{_pid(pat, a)} along S{s['id']}  ({s['length_mm']:.0f} mm, {s.get('notch_count', 1)} notch tick(s))")
     if rest:
         lines.append("Then close the remaining seams:")
         for s in rest:
-            lines.append(f"      S{s['id']}: #{s['a']} to #{s['b']}  ({s['length_mm']:.0f} mm, {s.get('notch_count', 1)} notch tick(s))")
+            lines.append(f"      S{s['id']}: #{_pid(pat, s['a'])} to #{_pid(pat, s['b'])}  ({s['length_mm']:.0f} mm, {s.get('notch_count', 1)} notch tick(s))")
     y = pg[1] - 28
     _page_header(c, pg, f"{name}: assembly guide", f"{len(pat['seams'])} seams. {'Fold along the dashed line, glue the shaded tab under the neighbouring part.' if glue else 'Right sides together, stitch on the dashed red line.'}")
     for ln in lines:

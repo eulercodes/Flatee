@@ -19,6 +19,12 @@ def _ramp(t):
 
 
 def write_heatmap(st, path):
-    c = _ramp(st["score"])
+    V, F, score = st["V"], st["F"], st["score"]
+    if st.get("mirror"):
+        from .mirror import expand
+        mir = st["mirror"]
+        V, F, _lab, _n, src = expand(V, F, np.zeros(len(F), int), mir["axis"], mir["offset"])
+        score = score[src]
+    c = _ramp(score)
     rgba = np.hstack([c, np.full((len(c), 1), 255, np.uint8)])
-    trimesh.Trimesh(st["V"], st["F"], vertex_colors=rgba, process=False).export(str(path))
+    trimesh.Trimesh(V, F, vertex_colors=rgba, process=False).export(str(path))

@@ -3,6 +3,7 @@
 | Stage | Module | What happens |
 |---|---|---|
 | Load | `prep.load_mesh` | any supported format to one triangle mesh in mm |
+| Mirror | `mirror` | the 95th percentile distance from surface points reflected through a plane to the surface (not to vertices, so triangulation does not matter) must be under 1.2% of the diagonal; the mesh is clipped exactly on the plane, one half is cut, and the full mesh is rebuilt by reflection with shared plane vertices, so centre seams are found like any other seam |
 | Surface only | `prep.surface_only`, `prep.outer_skin` | dedupe/degenerate removal, tiny and enclosed shells dropped (winding number). Thick shells: each face gets an escape score (share of rays in a cone around its normal that reach infinity) compared with the face on the other side of the wall; the evidence is diffused over the surface with the rim cut away, so each skin is decided as a whole |
 | Heatmap | `curvature.curvature` | `score = clip(R·(√|K| + 0.25·H), 0, 1)`, R = `ref_radius_mm`, lightly smoothed. Developable shapes (cylinders) score low |
 | Small parts | `prep.flatten_small_features` | clusters of score > 0.7 smaller than `min_feature_mm` get Laplacian-smoothed |

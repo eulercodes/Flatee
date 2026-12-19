@@ -11,6 +11,7 @@ from .curvature import curvature
 from .panels import (analyze_panel, dissolve_slivers, face_adjacency, fill_holes, grow, minimize_panels, neighbours, refine, relabel, smooth_borders)
 from .params import Params
 from .finish import finish_pattern
+from .mirror import choose_plane, clip_half, expand
 from .prep import apply_size, clean_manifold, regularize, decimate, flatten_small_features, load_mesh, outer_skin, surface_only, taubin
 
 
@@ -40,8 +41,21 @@ def prepare(path, p: Params, log=print):
         log(f"regularized mesh: {rinfo['flips']} edge flips, triangle quality median {rinfo['quality_median'][0]} -> {rinfo['quality_median'][1]}, "
             f"worst 10% {rinfo['quality_p10'][0]} -> {rinfo['quality_p10'][1]}")
     log(f"decimated to {len(F)} faces / {len(V)} vertices")
+    mirror = None
+    if p.mirror != "off":
+        try:
+            plane = choose_plane(V, F, p.mirror)
+        except ValueError as e:
+            raise SystemExit(f"error: {e}")
+        if plane is None:
+            log("no mirror symmetry found: cutting the whole model")
+        else:
+            ax, off, err = plane
+            V, F = clip_half(V, F, ax, off)
+            mirror = dict(axis=int(ax), offset=float(off), error=round(err, 4))
+            log(f"mirror symmetric about {'xyz'[ax]} = {off:.1f} mm ({err:.2%} deviation): cutting one half of {len(F)} faces")
     score, defect = curvature(V, F, p.ref_radius_mm)
-    return dict(V=V, F=F, score=score, defect=defect, prep=info, source=Path(path).name, size=size)
+    return dict(V=V, F=F, score=score, defect=defect, prep=info, source=Path(path).name, size=size, mirror=mirror)
 
 
 def auto_segment(st, p: Params):
@@ -97,8 +111,17 @@ def _pack(items, margin):
     return off, float(width), float(y + row_h + margin)
 
 
+def expanded(st, labels):
+    """(V, F, score, labels, n_half) of the full model: the half plus its mirror image, or the model itself."""
+    mir = st.get("mirror")
+    if not mir:
+        return st["V"], st["F"], st["score"], labels, None
+    V, F, lab, n, src = expand(st["V"], st["F"], labels, mir["axis"], mir["offset"])
+    return V, F, st["score"][src], lab, n
+
+
 def build_pattern(st, labels, p: Params, name="model"):
-    V, F, score = st["V"], st["F"], st["score"]
+    V, F, score, labels, n_half = expanded(st, labels)
     pairs, edges = face_adjacency(F)
     ids = [int(l) for l in np.unique(labels)]
     infos = {l: analyze_panel(V, F, np.where(labels == l)[0], p, cap=True) for l in ids}
@@ -157,6 +180,10 @@ def build_pattern(st, labels, p: Params, name="model"):
     for s_ in seam_list:
         pa = np.array(panels[s_["a"]]["positions3d"]).reshape(-1, 3)
         s_["length_mm"] = round(float(sum(np.linalg.norm(pa[e[0]] - pa[e[1]]) for e in s_["edges"])), 1)
+    if n_half is not None:
+        for k in range(n_half):
+            panels[k]["has_mirror"] = True
+            panels[k + n_half]["mirror_of"] = k
     stats = dict(panels=len(panels), faces=int(len(F)),
                  sides={str(k): int(sum(1 for x in panels if x["sides"] == k)) for k in sorted({x["sides"] for x in panels})},
                  max_stretch_p95=round(max(x["stretch_p95"] for x in panels), 4),
@@ -167,7 +194,7 @@ def build_pattern(st, labels, p: Params, name="model"):
     pat = dict(format="flatee.pattern", version=1, units="mm",
                 meta=dict(name=name, source=st.get("source"), generator=f"flatee {__version__}",
                           created=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                          params=p.to_dict(), stats=stats, bbox_mm=np.round(bb, 1).tolist(), up=p.up, size=st.get("size")),
+                          params=p.to_dict(), stats=stats, bbox_mm=np.round(bb, 1).tolist(), up=p.up, size=st.get("size"), mirror=(dict(st["mirror"], half_panels=n_half) if n_half is not None else None)),
                 sheet=dict(width=round(W, 2), height=round(H, 2)), panels=panels, seams=seam_list)
     return finish_pattern(pat, p)
 
@@ -208,11 +235,11 @@ def analysis(st, labels, p: Params):
 
 def save_state(path, st, labels, p):
     np.savez_compressed(path, V=st["V"], F=st["F"], score=st["score"], defect=st["defect"], labels=labels,
-                        meta=json.dumps(dict(params=p.to_dict(), source=st.get("source"), prep=st.get("prep"), size=st.get("size"))))
+                        meta=json.dumps(dict(params=p.to_dict(), source=st.get("source"), prep=st.get("prep"), size=st.get("size"), mirror=st.get("mirror"))))
 
 
 def load_state(path):
     z = np.load(path, allow_pickle=False)
     meta = json.loads(str(z["meta"]))
-    st = dict(V=z["V"], F=z["F"], score=z["score"], defect=z["defect"], source=meta.get("source"), prep=meta.get("prep"), size=meta.get("size"))
+    st = dict(V=z["V"], F=z["F"], score=z["score"], defect=z["defect"], source=meta.get("source"), prep=meta.get("prep"), size=meta.get("size"), mirror=meta.get("mirror"))
     return st, z["labels"], Params.from_dict(meta["params"])
