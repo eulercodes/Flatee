@@ -15,7 +15,7 @@ It writes a `pattern.json` that the web viewer loads: see the flat pieces, then 
 ## Install
 
 ```bash
-pip install flatee            # or: pip install -e . from a clone
+pip install flatee            # from PyPI once published; or: pip install -e . from a clone
 pip install "flatee[step]"    # optional: STEP/STP files
 ```
 
@@ -67,7 +67,8 @@ centre seam.
 `--darts N` lets each panel use up to N darts (a slit from the nearest edge to the most curved point, sewn shut) to meet the stretch limit instead of being split. Darts help where the curvature is concentrated (a bust, a shoulder point); evenly curved surfaces such as a sphere still need more panels. The woven, leather and paper presets turn darts on. A dart is a seam of the piece with itself, labelled `dart S12`, with notches on both sides.
 
 ### Viewer editor
-Open `viewer/index.html` (or the hosted viewer), load a `pattern.json`, tick **Edit pieces**:
+Run `flatee view out/pattern.json` (it serves the viewer from the package on your own machine and opens the browser; nothing is uploaded),
+or use the hosted viewer, then tick **Edit pieces**:
 click a piece to select it (shift-click adds), drag across a selected piece to draw a split line, or press **Merge selected**.
 **Download plan.json** and apply it to the `state.npz` written next to that `pattern.json`:
 

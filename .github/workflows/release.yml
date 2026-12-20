@@ -8,12 +8,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install -e ".[dev]" && python -m build
+      - run: pip install -e ".[dev]" twine && python -m build && twine check dist/*
       - run: |
           python examples/make_demo.py && flatee run examples/demo_torso.stl -o demo-out --svg both --pdf
-          zip -r flatee-viewer.zip viewer
+          zip -r flatee-viewer.zip flatee/viewer
           zip -r flatee-skill.zip skills schema
           zip -r flatee-demo.zip examples demo-out
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist/ }
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -22,3 +24,14 @@ jobs:
             flatee-viewer.zip
             flatee-skill.zip
             flatee-demo.zip
+  pypi:
+    # Publishes to PyPI only when the repository variable PUBLISH_TO_PYPI is "true" (see docs/GITHUB_SETUP.md).
+    needs: release
+    if: vars.PUBLISH_TO_PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions: { id-token: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist/ }
+      - uses: pypa/gh-action-pypi-publish@release/v1

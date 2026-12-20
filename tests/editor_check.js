@@ -1,7 +1,7 @@
 // usage: node editor_check.js pattern.json  -> prints a split op for the largest piece and the drawn line
 const fs = require("fs");
 const path = require("path");
-const E = require(path.join(__dirname, "..", "viewer", "editor.js"));
+const E = require(path.join(__dirname, "..", "flatee", "viewer", "editor.js"));
 const pat = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const panel = pat.panels.slice().sort((a, b) => b.area_mm2 - a.area_mm2)[0];
 const poly = panel.outline;

@@ -126,6 +126,9 @@ def main(argv=None):
     ap2.add_argument("state"); ap2.add_argument("plan"); ap2.add_argument("-o", "--out", default=None)
     ap2.add_argument("--autofix", action="store_true", help="re-run rule enforcement after the plan")
     _add_export_args(ap2)
+    vw = sub.add_parser("view", help="open the viewer on your machine for a pattern.json (served on 127.0.0.1, nothing is uploaded)")
+    vw.add_argument("pattern"); vw.add_argument("--port", type=int, default=8765, help="0 picks a free port")
+    vw.add_argument("--no-open", action="store_true", help="only print the address")
     sg = sub.add_parser("suggest", help="tested fixes for problem panels: every candidate split/merge is applied and measured")
     sg.add_argument("state"); sg.add_argument("-o", "--out", default=None)
     sg.add_argument("--panel", type=int, action="append", help="only this panel (repeatable); default: all panels with issues")
@@ -167,6 +170,24 @@ def main(argv=None):
         labels = settle(st, labels, p)
         viol = _write_all(Path(a.out or Path(a.state).parent), st, labels, p, st.get("source") or "model", a)
         return 0 if not viol else 2
+    if a.cmd == "view":
+        from .serve import make_server
+        try:
+            srv = make_server(a.pattern, a.port)
+        except (FileNotFoundError, OSError) as e:
+            sys.exit(f"error: {e}")
+        url = f"http://127.0.0.1:{srv.server_address[1]}/?url=/pattern.json"
+        print(f"viewer: {url}  (Ctrl+C to stop)")
+        if not a.no_open:
+            import webbrowser
+            webbrowser.open(url)
+        try:
+            srv.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            srv.server_close()
+        return 0
     if a.cmd == "suggest":
         from .suggest import suggest
         st, labels, p0 = load_state(a.state)

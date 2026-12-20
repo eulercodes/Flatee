@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0
+- `flatee view pattern.json`: serves the viewer that now ships inside the package on 127.0.0.1 and opens the browser; nothing is uploaded and nothing outside the viewer folder is served (the viewer moved from `viewer/` to `flatee/viewer/`)
+- the wheel and sdist were checked with twine and installed into a clean environment, where the whole workflow runs (mirror, fabric presets, SVG, PDF, DXF, nesting, viewer server)
+- CI gains a `package` job doing exactly that; the release workflow builds the distributions once and can publish them to PyPI with trusted publishing (off until `PUBLISH_TO_PYPI` is set, see docs/GITHUB_SETUP.md)
+
 ## 0.10.1
 - mirror plane offset is now the area-weighted centre of the surface instead of the bounding-box centre, which could wobble by hundredths of a millimetre with a single extreme vertex (visible on CI as a slightly different plane)
 - test fix: the twin check compared two sorted point lists row by row, so rounding to 3 decimals could reorder tied rows on some platforms; it now matches points by nearest neighbour

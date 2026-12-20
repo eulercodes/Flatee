@@ -573,3 +573,31 @@ def test_mirror_state_round_trip_and_off_by_default(demo_dir, tmp_path):
     assert json.loads((tmp_path / "again" / "pattern.json").read_text(encoding="utf-8"))["meta"]["mirror"]["half_panels"] >= 1
     plain, _ = _pattern(demo_dir)
     assert plain["meta"]["mirror"] is None and not any("mirror_of" in x for x in plain["panels"])
+
+
+def test_viewer_ships_with_the_package_and_serves_locally(demo_dir, tmp_path):
+    import threading
+    import urllib.error
+    import urllib.request
+    import flatee
+    from flatee.serve import VIEWER, make_server
+    assert VIEWER == Path(flatee.__file__).parent / "viewer"
+    for f in ("index.html", "editor.js", "vendor/three.min.js", "vendor/OrbitControls.js", "demo/pattern.json"):
+        assert (VIEWER / f).is_file(), f
+    pat = tmp_path / "my pattern.json"
+    pat.write_text('{"format":"flatee.pattern"}', encoding="utf-8")
+    srv = make_server(pat, 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert srv.server_address[0] == "127.0.0.1"                                  # never exposed to the network
+        assert b"Flatee viewer" in urllib.request.urlopen(base + "/").read()
+        assert urllib.request.urlopen(base + "/pattern.json?x=1").read() == pat.read_bytes()
+        assert urllib.request.urlopen(base + "/vendor/three.min.js").status == 200
+        with pytest.raises(urllib.error.HTTPError):                                  # nothing outside the viewer folder is served
+            urllib.request.urlopen(base + "/../../pyproject.toml")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    with pytest.raises(FileNotFoundError):
+        make_server(tmp_path / "missing.json")

@@ -49,7 +49,7 @@ def card(pattern, W, H, big):
 
 
 def main():
-    pattern = json.loads((ROOT / "viewer" / "demo" / "pattern.json").read_text(encoding="utf-8"))
+    pattern = json.loads((ROOT / "flatee" / "viewer" / "demo" / "pattern.json").read_text(encoding="utf-8"))
     (ROOT / "assets").mkdir(exist_ok=True)
     (ROOT / "assets" / "banner.svg").write_text(card(pattern, 1280, 400, False), encoding="utf-8")
     (ROOT / "assets" / "social-preview.svg").write_text(card(pattern, 1280, 640, True), encoding="utf-8")

@@ -35,6 +35,9 @@ flatee = "flatee.cli:main"
 [tool.setuptools.dynamic]
 version = { attr = "flatee.__version__" }
 
+[tool.setuptools.package-data]
+flatee = ["viewer/*.html", "viewer/*.js", "viewer/vendor/*", "viewer/demo/*"]
+
 [tool.setuptools.packages.find]
 include = ["flatee*"]
 

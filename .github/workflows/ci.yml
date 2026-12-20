@@ -18,3 +18,32 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
       - run: pytest -q --maxfail=3
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install build twine
+      - run: python -m build && twine check dist/*
+      - name: Install the wheel into a clean environment and run it
+        run: |
+          python -m venv /tmp/clean
+          /tmp/clean/bin/pip install "$(ls dist/*.whl)[dxf]"
+          cd /tmp
+          /tmp/clean/bin/python -c "import trimesh; trimesh.creation.icosphere(subdivisions=3, radius=200).export('sphere.stl')"
+          /tmp/clean/bin/flatee --version
+          /tmp/clean/bin/flatee run sphere.stl -o out --svg both --pdf --dxf --nest-width 1400
+          /tmp/clean/bin/flatee validate out/pattern.json
+          /tmp/clean/bin/python - <<'PY'
+          import threading, urllib.request
+          from flatee.serve import make_server
+          srv = make_server("/tmp/out/pattern.json", 0)
+          threading.Thread(target=srv.serve_forever, daemon=True).start()
+          base = f"http://127.0.0.1:{srv.server_address[1]}"
+          assert b"Flatee viewer" in urllib.request.urlopen(base + "/").read()
+          assert urllib.request.urlopen(base + "/vendor/three.min.js").status == 200
+          print("viewer served from the installed wheel")
+          PY

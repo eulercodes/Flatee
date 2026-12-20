@@ -1,0 +1,10 @@
+include README.md LICENSE CHANGELOG.md SECURITY.md CONTRIBUTING.md
+recursive-include docs *.md
+recursive-include examples *.py
+recursive-include schema *.json
+recursive-include skills *.md *.json
+recursive-include tests *.py *.js
+recursive-include tools *.py
+recursive-include assets *.svg *.png
+recursive-include flatee/viewer *
+global-exclude __pycache__ *.pyc
