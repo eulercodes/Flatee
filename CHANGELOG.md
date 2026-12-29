@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+- viewer: pieces now assemble in two stages. First every piece moves as a rigid flat piece (rotation by slerp, scale from sheet to real size) to the pose that fits its 3D patch, then it bends into shape; before, every vertex slid in a straight line. The motion code is a separate module (`flatee/viewer/motion.js`) checked with node: start and end are exact and stage one is rigid to 1e-14
+
+## 0.11.1
+- fix: `flatee apply` re-smoothed every cut line and re-ran the repair pass on each call, so applying an empty plan changed the pattern (on one CI platform it pushed a piece from 1.2483 to 1.2521 stretch, over the 1.25 limit). Now `apply` does exactly what the plan says: an empty plan or a merge leaves all geometry untouched, a split smooths only the cut it adds, and rule repair happens only with `--autofix`
+- tests: an empty plan reproduces the pattern bit for bit (with and without mirror), and a merge leaves every other panel untouched
+
 ## 0.11.0
 - `flatee view pattern.json`: serves the viewer that now ships inside the package on 127.0.0.1 and opens the browser; nothing is uploaded and nothing outside the viewer folder is served (the viewer moved from `viewer/` to `flatee/viewer/`)
 - the wheel and sdist were checked with twine and installed into a clean environment, where the whole workflow runs (mirror, fabric presets, SVG, PDF, DXF, nesting, viewer server)

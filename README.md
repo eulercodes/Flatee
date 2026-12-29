@@ -105,6 +105,7 @@ flatee suggest work/state.npz              # tested fixes: every candidate split
 # the agent picks candidates, writes plan.json (merge / split ops)
 flatee apply work/state.npz plan.json --autofix -o work/
 ```
+`apply` does exactly what the plan says (a split also smooths its own new cut); `--autofix` additionally repairs rule violations afterwards.
 `suggest` writes `suggestions.json`: for each problem panel the best few candidates with the pieces they would create
 (sides, width, stretch, remaining issues), whether they fully resolve the problem, and a score (lower is better).
 The op in each candidate can be copied into the plan unchanged.

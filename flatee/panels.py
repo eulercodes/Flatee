@@ -797,8 +797,16 @@ def apply_ops(V, F, labels, ops, p):
     return relabel(labels, pairs), log
 
 
-def smooth_borders(V, F, labels, iters=8, lam=0.5, mu=-0.53):
-    """Taubin-smooth the cut lines (shared by both panels, so seams stay exact). Junctions stay fixed."""
+def new_border_edges(F, old, new):
+    """Mesh edges that are a panel border now but were inside one panel before (the cuts a plan added)."""
+    pairs, edges = face_adjacency(F)
+    mask = (old[pairs[:, 0]] == old[pairs[:, 1]]) & (new[pairs[:, 0]] != new[pairs[:, 1]])
+    return edges[mask]
+
+
+def smooth_borders(V, F, labels, iters=8, lam=0.5, mu=-0.53, only_edges=None):
+    """Taubin-smooth the cut lines (shared by both panels, so seams stay exact). Junctions stay fixed.
+    With `only_edges` (vertex pairs) only the vertices of those new cut lines move, so existing panels stay exactly as they were."""
     pairs, edges = face_adjacency(F)
     d = labels[pairs[:, 0]] != labels[pairs[:, 1]]
     nbrs = {}
@@ -811,6 +819,11 @@ def smooth_borders(V, F, labels, iters=8, lam=0.5, mu=-0.53):
     u, cnt = np.unique(he, axis=0, return_counts=True)
     onmesh = set(u[cnt == 1].ravel().tolist())
     mov = [v for v, n in nbrs.items() if len(n) == 2 and v not in onmesh]
+    if only_edges is not None:
+        near = set(np.unique(np.asarray(only_edges, int)).tolist()) if len(only_edges) else set()
+        mov = [v for v in mov if v in near]
+    if not mov:
+        return V
     V = V.copy()
     for _ in range(iters):
         for f in (lam, mu):

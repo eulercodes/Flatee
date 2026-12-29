@@ -7,7 +7,7 @@ from pathlib import Path
 from . import __version__
 from .export import write_heatmap, write_json
 from .finish import finish_pattern, pattern_sizes, rescale
-from .panels import apply_ops, refine
+from .panels import apply_ops, new_border_edges, refine
 from .params import FABRICS, Params
 from .pipeline import analysis, auto_segment, build_pattern, load_state, prepare, save_state, settle
 from .prep import load_mesh
@@ -162,12 +162,17 @@ def main(argv=None):
         plan = json.loads(Path(a.plan).read_text(encoding="utf-8"))
         if plan.get("params"):
             p = Params.from_dict({**p.to_dict(), **plan["params"]})
+        before = labels
         labels, log = apply_ops(st["V"], st["F"], labels, plan.get("ops", []), p)
         for line in log:
             print(" -", line)
         if a.autofix:
             labels = refine(st["V"], st["F"], labels, p)
-        labels = settle(st, labels, p)
+            labels = settle(st, labels, p)
+        else:
+            added = new_border_edges(st["F"], before, labels)   # an empty plan or a merge adds no cut; a split smooths only its own
+            if len(added):
+                labels = settle(st, labels, p, new_edges=added, repair=False)
         viol = _write_all(Path(a.out or Path(a.state).parent), st, labels, p, st.get("source") or "model", a)
         return 0 if not viol else 2
     if a.cmd == "view":

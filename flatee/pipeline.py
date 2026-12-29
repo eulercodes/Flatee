@@ -66,9 +66,12 @@ def auto_segment(st, p: Params):
     return settle(st, labels, p)
 
 
-def settle(st, labels, p):
-    """Smooth the cut lines, then re-check the rules on the smoothed geometry (smoothing can squeeze tiny panels)."""
-    st["V"] = smooth_borders(st["V"], st["F"], labels)
+def settle(st, labels, p, new_edges=None, repair=True):
+    """Smooth the cut lines (only the `new_edges` when given), then re-check the rules on the smoothed
+    geometry (smoothing can squeeze tiny panels). With repair=False the labels are left exactly as they are."""
+    st["V"] = smooth_borders(st["V"], st["F"], labels, only_edges=new_edges)
+    if not repair:
+        return labels
     for _ in range(2):                                    # splits and merges again on the smoothed geometry
         labels = refine(st["V"], st["F"], labels, p)
     labels = dissolve_slivers(st["V"], st["F"], labels, p)

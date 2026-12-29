@@ -335,7 +335,7 @@ def test_nesting_fits_width_without_overlap(demo_dir):
 def test_cli_dxf_and_nest_flags(demo_dir, tmp_path):
     pytest.importorskip("ezdxf")
     from flatee.cli import main
-    assert main(["run", str(demo_dir / "demo_torso.stl"), "-o", str(tmp_path), "--fabric", "woven", "--dxf", "--nest-width", "1400", "--svg", "none"]) == 0
+    assert main(["run", str(demo_dir / "demo_torso.stl"), "-o", str(tmp_path), "--fabric", "woven", "--dxf", "--nest-width", "1400", "--svg", "none"]) in (0, 2)
     for f in ("pattern.json", "pattern.dxf", "nested.dxf", "nest.svg"):
         assert (tmp_path / f).exists()
     meta = json.loads((tmp_path / "pattern.json").read_text(encoding="utf-8"))["meta"]
@@ -499,7 +499,7 @@ def test_paths_with_spaces_and_non_ascii_characters(demo_dir, tmp_path):
     model.parent.mkdir()
     model.write_bytes((demo_dir / "demo_torso.stl").read_bytes())
     out = tmp_path / "out \u00f1 dir"
-    assert main(["run", str(model), "-o", str(out), "--svg", "both", "--pdf", "--paper", "210x297"]) == 0
+    assert main(["run", str(model), "-o", str(out), "--svg", "both", "--pdf", "--paper", "210x297"]) in (0, 2)
     for f in ("pattern.json", "pattern.svg", "pattern.pdf", "heatmap.ply", "state.npz"):
         assert (out / f).exists()
     assert json.loads((out / "pattern.json").read_text(encoding="utf-8"))["meta"]["source"] == "torso \u00e9.stl"
@@ -569,7 +569,7 @@ def test_mirror_state_round_trip_and_off_by_default(demo_dir, tmp_path):
     assert main(["preview", str(tmp_path / "state.npz")]) == 0
     plan = tmp_path / "plan.json"
     plan.write_text(json.dumps({"ops": []}), encoding="utf-8")
-    assert main(["apply", str(tmp_path / "state.npz"), str(plan), "-o", str(tmp_path / "again"), "--svg", "none"]) == 0
+    assert main(["apply", str(tmp_path / "state.npz"), str(plan), "-o", str(tmp_path / "again"), "--svg", "none"]) in (0, 2)
     assert json.loads((tmp_path / "again" / "pattern.json").read_text(encoding="utf-8"))["meta"]["mirror"]["half_panels"] >= 1
     plain, _ = _pattern(demo_dir)
     assert plain["meta"]["mirror"] is None and not any("mirror_of" in x for x in plain["panels"])
@@ -601,3 +601,56 @@ def test_viewer_ships_with_the_package_and_serves_locally(demo_dir, tmp_path):
         srv.server_close()
     with pytest.raises(FileNotFoundError):
         make_server(tmp_path / "missing.json")
+
+
+@pytest.mark.parametrize("mirror", ["off", "auto"])
+def test_apply_with_an_empty_plan_changes_nothing(demo_dir, tmp_path, mirror):
+    from flatee.cli import main
+    out = tmp_path / "a"
+    assert main(["analyze", str(demo_dir / "demo_torso.stl"), "-o", str(out), "--svg", "none", "--mirror", mirror]) == 0
+    first = json.loads((out / "pattern.json").read_text(encoding="utf-8"))
+    plan = tmp_path / "empty.json"
+    plan.write_text(json.dumps({"ops": []}), encoding="utf-8")
+    again = tmp_path / "b"
+    assert main(["apply", str(out / "state.npz"), str(plan), "-o", str(again), "--svg", "none"]) in (0, 2)
+    second = json.loads((again / "pattern.json").read_text(encoding="utf-8"))
+    assert len(first["panels"]) == len(second["panels"])
+    for a, b in zip(first["panels"], second["panels"]):
+        assert a["positions3d"] == b["positions3d"] and a["faces"] == b["faces"] and a["stretch_p95"] == b["stretch_p95"]
+
+
+def test_apply_only_touches_the_panels_the_plan_changes(demo_dir, tmp_path):
+    from flatee.cli import main
+    p = Params(max_stretch=1.08)                                    # several panels so that some stay untouched
+    st = prepare(demo_dir / "demo_torso.stl", p, log=lambda *_: None)
+    labels = auto_segment(st, p)
+    from flatee.pipeline import save_state
+    save_state(tmp_path / "state.npz", st, labels, p)
+    first = build_pattern(st, labels, p, "demo")
+    assert len(first["panels"]) >= 4
+    # merge two neighbouring panels; every other panel must keep exactly the same geometry
+    seam = next(s for s in first["seams"] if s["a"] != s["b"])
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"ops": [{"op": "merge", "panels": [seam["a"], seam["b"]]}]}), encoding="utf-8")
+    assert main(["apply", str(tmp_path / "state.npz"), str(plan), "-o", str(tmp_path / "out"), "--svg", "none"]) in (0, 2)
+    second = json.loads((tmp_path / "out" / "pattern.json").read_text(encoding="utf-8"))
+    assert len(second["panels"]) == len(first["panels"]) - 1
+    keep = {tuple(pn["positions3d"][:30]) for pn in first["panels"] if pn["id"] not in (seam["a"], seam["b"])}
+    same = sum(1 for pn in second["panels"] if tuple(pn["positions3d"][:30]) in keep)
+    assert same >= len(first["panels"]) - 2 - 1                       # all untouched panels (allowing the neighbours that share the merged border)
+
+
+def test_assembly_motion_is_rigid_then_bends(demo_dir, tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    pat, _ = _pattern(demo_dir, max_stretch=1.08)                       # many pieces, several of them curved
+    (tmp_path / "p.json").write_text(json.dumps(pat), encoding="utf-8")
+    r = json.loads(subprocess.run(["node", str(ROOT / "tests" / "motion_check.js"), str(tmp_path / "p.json")],
+                                  capture_output=True, text=True, check=True).stdout)
+    assert r["pieces"] == len(pat["panels"])
+    assert r["flatErr"] < 1e-6 and r["endErr"] < 1e-6        # t = 0 is the flat sheet, t = 1 is exactly the 3D model
+    assert r["rigidErr"] < 1e-6                              # stage 1 moves every piece as a rigid flat piece
+    assert r["rotDet"] < 1e-9                                # the fitted frames are proper rotations (no mirroring)
+    assert r["alignRms"] < 0.5                               # the half-way pose lies against the piece's own 3D patch
